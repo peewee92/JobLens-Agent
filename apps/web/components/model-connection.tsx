@@ -4,9 +4,51 @@ import {useEffect, useRef, useState, type FormEvent} from "react";
 import {Button} from "./ui/button";
 import {PendingIndicator} from "./ui/pending-indicator";
 import {ActionFeedback} from "./ui/patterns";
+import {Callout, Panel} from "./ui/primitives";
 
 type Connection = {enableThinking?: boolean | null; name: string; baseUrl: string; model: string; apiStyle: string; profileModel?: string; requirementModel?: string; semanticModel?: string};
 type Status = {recentCalls: {actionId:string; kind:string; status:string; model:string; attempts:number; inputTokens:number | null; outputTokens:number | null}[]; connected: boolean; version: number; connection: Connection | null; seed: string};
+const sessionSeeds = [
+  {value: "blank", label: "从空白开始", description: "填写自己的职业资料，添加想了解的岗位。"},
+  {value: "sample", label: "使用合成样本", description: "用示例背景和岗位熟悉流程，之后仍使用你配置的模型。"},
+] as const;
+type SessionSeed = typeof sessionSeeds[number]["value"];
+
+export function ModelSessionStart({seed, busy, error, onSeedChange, onSubmit, onCheck}: {
+  seed: SessionSeed; busy: boolean; error: string;
+  onSeedChange: (seed: SessionSeed) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCheck: () => void;
+}) {
+  return <Panel className="jl-model-session" aria-labelledby="model-session-heading">
+    <header className="jl-model-session-heading">
+      <h2 id="model-session-heading">创建独立真实使用会话</h2>
+      <p>先选好起始资料，创建会话后再配置模型。</p>
+    </header>
+    <form className="jl-model-session-form" onSubmit={onSubmit}>
+      <fieldset className="jl-model-session-fieldset" disabled={busy}>
+        <legend>初始资料</legend>
+        <div className="jl-model-session-options">
+          {sessionSeeds.map(option => <label className="jl-model-session-option" key={option.value}>
+            <input type="radio" name="seed" value={option.value} checked={seed === option.value}
+              aria-labelledby={`model-seed-${option.value}-title`} aria-describedby={`model-seed-${option.value}-hint`}
+              onChange={() => onSeedChange(option.value)} />
+            <span>
+              <strong id={`model-seed-${option.value}-title`}>{option.label}</strong>
+              <small id={`model-seed-${option.value}-hint`}>{option.description}</small>
+            </span>
+          </label>)}
+        </div>
+      </fieldset>
+      <Callout id="model-session-reset-note" tone="warning">如果已有样本或旧会话，新会话将清除旧进度。创建会话本身不会调用模型。</Callout>
+      <div className="jl-model-session-actions">
+        <Button type="submit" disabled={busy} aria-describedby="model-session-reset-note">{busy ? "正在创建会话…" : "确认并创建会话"}</Button>
+        {error && <Button variant="secondary" disabled={busy} onClick={onCheck}>重新检查会话</Button>}
+      </div>
+      {busy && <PendingIndicator label="正在创建独立会话，请不要重复提交。" slowLabel="仍在等待会话结果。关闭这个页面不会撤销请求。" />}
+      {error && <ActionFeedback tone="danger">{error}</ActionFeedback>}
+    </form>
+  </Panel>;
+}
+
 export function ModelConnection() {
   const [status, setStatus] = useState<Status | null>(null);
   const [reading, setReading] = useState(true);
@@ -14,7 +56,7 @@ export function ModelConnection() {
   const requestLock = useRef(false);
   const [priorTest, setPriorTest] = useState<string | null>(null);
   const [testDone, setTestDone] = useState(false);
-  const [seed, setSeed] = useState("blank");
+  const [seed, setSeed] = useState<SessionSeed>("blank");
   const [key, setKey] = useState("");
   const [config, setConfig] = useState<Connection>({name:"我的模型", baseUrl:"", model:"", apiStyle:"chat_completions"});
   const [busy, setBusy] = useState(false);
@@ -35,10 +77,10 @@ export function ModelConnection() {
     finally {setReading(false);}
   }
   useEffect(() => {void read();}, []);
-  async function perform(fn: () => Promise<void>) {
+  async function perform(fn: () => Promise<void>, unconfirmedMessage = "未收到处理结果。请先查看已保存状态；不会自动重新调用模型。") {
     if (requestLock.current) return;
     requestLock.current = true; setBusy(true); setMessage("");
-    try {await fn();} catch {setMessage("未收到处理结果。请先查看已保存状态；不会自动重新调用模型。");}
+    try {await fn();} catch {setMessage(unconfirmedMessage);}
     finally {requestLock.current = false; setBusy(false);}
   }
   function describeTest(data: {status: string; attempts: number; inputTokens?: number | null; outputTokens?: number | null}) {
@@ -60,22 +102,26 @@ export function ModelConnection() {
       if (data) {setStatus(data); setMessage("连接已保存，尚未调用模型。可测试连接，或继续填写背景。");}
     });
   }
+  function startSession(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void perform(async () => {
+      const data = await check(await fetch("/api/demo/session", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode:"byok", seed})}));
+      if (data) window.location.assign("/connect");
+    }, "未能确认会话是否已创建。请先重新检查会话；不会自动再次创建。");
+  }
   return <div className="byok-shell stack">
-    <h1>连接我的模型</h1>
-    <p>API Key 用于服务器代你请求所选模型服务，调用费用由你的模型账户承担。密钥仅保存在当前后端会话内存，不提供长期保存。</p>
-    <p>背景和岗位文本会发送给你选择的服务。闲置 30 分钟、最长两小时或服务重启后，会话、密钥和进度失效；完成后请导出资料。</p>
+    <header className="jl-page-heading jl-model-connection-intro">
+      <h1>连接我的模型</h1>
+      <p>API Key 用于服务器代你请求所选模型服务，调用费用由你的模型账户承担。密钥仅保存在当前后端会话内存，不提供长期保存。</p>
+      <p>背景和岗位文本会发送给你选择的服务。闲置 30 分钟、最长两小时或服务重启后，会话、密钥和进度失效；完成后请导出资料。</p>
+    </header>
     {reading && <PendingIndicator label={status ? "正在刷新模型设置，保留已有连接信息。" : "正在读取模型设置…"} skeleton={!status} />}
     {readError && <div className="stack-sm">
       <ActionFeedback tone="danger">暂时无法读取连接状态。尚不能确认是否已有会话；不会新建或清除资料。</ActionFeedback>
       <div><Button variant="secondary" onClick={() => void read()}>重新读取模型设置</Button></div>
     </div>}
-    {reading || readError ? null : !status ? <section className="detail-card"><h2>创建独立真实使用会话</h2>
-      <p>这会清除当前样本或旧会话的进度；不调用模型。公开功能未开启时会明确拒绝。</p>
-      <label className="field">初始资料 <select value={seed} onChange={e => setSeed(e.target.value)}><option value="blank">空白：填写自己的资料</option><option value="sample">样本：合成资料＋我的真实模型</option></select></label>
-      <button className="button-secondary" disabled={busy} onClick={() => void perform(async () => {
-        const d = await check(await fetch("/api/demo/session", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode:"byok", seed})}));
-        if (d) window.location.assign("/connect");
-      })}>确认清除旧进度并创建会话</button></section> : <>
+    {reading || readError ? null : !status ? <ModelSessionStart seed={seed} busy={busy} error={message} onSeedChange={setSeed}
+      onSubmit={startSession} onCheck={() => {setMessage(""); void read();}} /> : <>
       <p>资料来源：{status.seed === "sample" ? "合成样本" : "用户填写"}；模型方式：用户自带模型；连接版本：{status.version}。</p>
       <form className="panel stack-sm" onSubmit={save} autoComplete="off">
         <label className="field">连接名称<input required maxLength={80} value={config.name} onChange={e => setConfig({...config, name:e.target.value})}/></label>
@@ -129,8 +175,8 @@ export function ModelConnection() {
       </section>}
       {status.recentCalls?.length > 0 && <section className="detail-card"><h2>最近调用记录</h2><p>查看记录不会调用模型。结果未知时先检查原请求，不要另发新的付费请求。</p><ul>{status.recentCalls.map(r => <li key={r.actionId}>{r.kind === 'profile' ? '背景提取' : '连接测试'} · {r.model} · {r.status} · 请求 {r.attempts} 次 · 输入 {r.inputTokens ?? '未知'} / 输出 {r.outputTokens ?? '未知'} Token · <a href={`/api/byok/profile-calls/${encodeURIComponent(r.actionId)}`}>查看原请求</a></li>)}</ul></section>}
     </>}
-    {busy && <PendingIndicator label="正在处理本次操作，请不要重复提交。" slowLabel="仍在等待结果。关闭页面不会撤销已发出的请求。" />}
-    {message && <p role="status">{message}</p>}
+    {status && busy && <PendingIndicator label="正在处理本次操作，请不要重复提交。" slowLabel="仍在等待结果。关闭页面不会撤销已发出的请求。" />}
+    {status && message && <p role="status">{message}</p>}
     <Link href="/demo">返回免配置样本体验</Link>
   </div>;
 }
