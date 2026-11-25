@@ -1,7 +1,8 @@
 (() => {
   'use strict';
 
-  const VERSION = '1.6.1';
+  const VERSION = '1.6.2';
+  const MAX_CAPTURED_DESCRIPTION_CHARS = 30_000;
 
   function currentBossJobUrl(value) {
     try {
@@ -561,7 +562,11 @@
       || descriptionSource === 'selector:[class*="job-detail"]';
     const trustedSource = descriptionSelectorTrust === 'trusted' || (!isBroadSelector && !isBodyFallback);
     const sourceEligible = trustedSource || (isBroadSelector && descriptionSanitized);
-    const reasons = [];
+    // Only carry concrete capture blockers across normalization and merges.
+    const captureReasons = ['visible_description_folded', 'description_capture_limit'].filter(reason =>
+      Array.isArray(input.requirementReviewIneligibilityReasons) && input.requirementReviewIneligibilityReasons.includes(reason)
+    );
+    const reasons = [...captureReasons];
 
     let descriptionQuality = 'unavailable';
     if (!detailAttempted) {
@@ -571,6 +576,9 @@
       reasons.push('detail_fetch_failed', 'missing_full_jd');
     } else if (!description) {
       reasons.push('missing_description', 'missing_full_jd');
+    } else if (captureReasons.length) {
+      descriptionQuality = 'partial_jd';
+      reasons.push('missing_full_jd');
     } else if (isBodyFallback) {
       descriptionQuality = descriptionLength >= 120 ? 'partial_jd' : 'unavailable';
       reasons.push('body_fallback_not_trusted', 'missing_full_jd');
@@ -664,8 +672,7 @@
       job.title,
       job.tags,
       job.rawText,
-      job.description,
-      job.detailText
+      job.description
     ].filter(Boolean).join(' '));
     return SKILL_RULES.filter(([, pattern]) => pattern.test(text)).map(([name]) => name);
   }
@@ -785,6 +792,7 @@
   globalThis.BossJobFilterLib = {
     currentBossJobUrl,
     VERSION,
+    MAX_CAPTURED_DESCRIPTION_CHARS,
     clean,
     cleanMultiline,
     limitText,

@@ -3,8 +3,8 @@
 
   const {
     currentBossJobUrl,
+    MAX_CAPTURED_DESCRIPTION_CHARS,
     clean,
-    cleanMultiline,
     decodeBossText,
     decodeBossMultilineText,
     extractJobDescriptionSegment,
@@ -41,12 +41,6 @@
     push(element.innerText || element.textContent);
     for (const attr of TEXT_ATTRS) push(element.getAttribute?.(attr));
     return clean(values.join(' '));
-  }
-
-  function getElementMultilineText(element, digitMap = {}) {
-    if (!element) return '';
-    const raw = element.innerText || element.textContent || '';
-    return decodeBossMultilineText(raw, digitMap).text;
   }
 
   function pickText(root, selectors, digitMap = {}) {
@@ -362,115 +356,20 @@
     return extractList(meta, result.digitMap);
   }
 
-  const DESCRIPTION_SELECTOR_RULES = [
-    { selector: '.job-detail-section .job-sec-text', trust: 'trusted' },
-    { selector: '.job-sec-text', trust: 'trusted' },
-    { selector: '[class*="job-sec-text"]', trust: 'trusted' },
-    { selector: '[class*="job-description"]', trust: 'trusted' },
-    { selector: '[class*="detail-content"]', trust: 'trusted' },
-    { selector: '.job-detail-section', trust: 'broad' },
-    { selector: '.job-detail', trust: 'broad' },
-    { selector: '[class*="job-detail"]', trust: 'broad' }
-  ];
-
-  function chooseDescriptionCandidate(digitMap = {}, bodyText = '') {
-    const candidates = [];
-    for (const rule of DESCRIPTION_SELECTOR_RULES) {
-      for (const element of document.querySelectorAll(rule.selector)) {
-        const rawText = getElementMultilineText(element, digitMap);
-        if (!rawText) continue;
-        const segment = extractJobDescriptionSegment(rawText);
-        if (!segment.text) continue;
-        const source = `selector:${rule.selector}`;
-        const quality = assessDescriptionQuality({
-          description: segment.text,
-          descriptionSource: source,
-          descriptionSelectorTrust: rule.trust,
-          descriptionSanitized: segment.sanitized,
-          detailAttempted: true,
-          detailSucceeded: true
-        });
-        const score = (quality.requirementReviewEligible ? 1_000_000 : 0)
-          + (rule.trust === 'trusted' ? 100_000 : 0)
-          - quality.descriptionNoiseCount * 50_000
-          + Math.min(quality.descriptionLength, 30_000);
-        candidates.push({
-          description: segment.text,
-          descriptionSource: source,
-          descriptionSelectorTrust: rule.trust,
-          descriptionSanitized: segment.sanitized,
-          descriptionStartMarker: segment.startMarker,
-          descriptionStopMarker: segment.stopMarker,
-          score
-        });
-      }
-    }
-
-    if (candidates.length) {
-      return candidates.sort((left, right) => right.score - left.score)[0];
-    }
-
-    const fallback = extractJobDescriptionSegment(bodyText.slice(0, 30000));
-    return {
-      description: fallback.text,
-      descriptionSource: 'body_fallback',
-      descriptionSelectorTrust: 'fallback',
-      descriptionSanitized: fallback.sanitized,
-      descriptionStartMarker: fallback.startMarker,
-      descriptionStopMarker: fallback.stopMarker,
-      score: 0
-    };
+  function captureCurrentJob(expectedUrl) {
+    return readCurrentJob(expectedUrl);
   }
 
   function extractDetail(meta = {}, digitMap = {}) {
-    if (hasBlockingOverlay()) return { blocked: true };
-    if (!meta.url || currentBossJobUrl(location.href) !== meta.url || document.readyState === 'loading') {
-      return { error: '岗位详情尚未就绪或地址已变化' };
-    }
-    const bodyOriginal = cleanMultiline(document.body?.innerText || document.body?.textContent || '');
-    const bodyDecoded = decodeBossMultilineText(bodyOriginal, digitMap);
-    const bodyText = bodyDecoded.text;
-    if (VERIFICATION_TEXT.test(bodyText) && !document.querySelector('.job-detail-section, .job-sec-text')) {
-      return { blocked: true };
-    }
-    const selectedDescription = chooseDescriptionCandidate(digitMap, bodyText);
-    const description = selectedDescription.description;
-
-    const salary = findSalaryInText(bodyText, digitMap);
-    // Remote status must come from bounded job evidence. The full page body also
-    // contains recommended jobs and operational phrases such as remote monitoring.
-    const remote = detectRemote({ description });
-    const publishedAt = (bodyText.match(/(?:发布于|更新于|最近更新)\s*([^\s]{2,20})/) || [])[1] || '';
-    const recruiterActive = parseRecruiterActivity(bodyText).label;
-    const skills = extractSkills({ description, detailText: bodyText });
-
-    return {
-      ...meta,
-      salary,
-      description: description.slice(0, 30000),
-      descriptionSource: selectedDescription.descriptionSource,
-      descriptionSelectorTrust: selectedDescription.descriptionSelectorTrust,
-      descriptionSanitized: selectedDescription.descriptionSanitized,
-      descriptionStartMarker: selectedDescription.descriptionStartMarker,
-      descriptionStopMarker: selectedDescription.descriptionStopMarker,
-      detailText: bodyText.slice(0, 50000),
-      remoteMatched: remote.matched,
-      remoteStatus: remote.status,
-      remoteConfidence: remote.confidence,
-      remoteEvidence: remote.evidence,
-      publishedAt,
-      recruiterActive,
-      skills,
-      puaDecodedCount: bodyDecoded.decodedCount,
-      blocked: false,
-      title: document.title,
-      collectedAt: new Date().toISOString()
-    };
+    const result = readCurrentJob(meta.url, { bulk: true, expectedTitle: meta.title, digitMap });
+    if (result.status === 'blocked') return { blocked: true };
+    if (result.status === 'conflict') return { error: '岗位详情来源冲突，未使用该页字段' };
+    if (result.status !== 'preview' || !result.job.description) return { error: '岗位详情尚未就绪或地址已变化' };
+    return { ...result.job, collectedAt: new Date().toISOString() };
   }
 
-  // Quick save is intentionally separate from bulk scraping: it never scans
-  // the whole body, scrolls, or joins a search card to a different document.
-  function captureCurrentJob(expectedUrl) {
+  // Bulk and quick save use the same visible, identifiable job, never the whole page.
+  function readCurrentJob(expectedUrl, { bulk = false, expectedTitle, digitMap = {} } = {}) {
     const all = allVisible;
     const pageUrl = currentBossJobUrl(location.href);
     if (hasBlockingOverlay()) return { status: 'blocked' };
@@ -485,6 +384,7 @@
     if (banners.length > 1 || descriptions.length > 1) return { status: 'conflict' };
     if (!banners.length) return { status: 'unready' };
     const banner = banners[0];
+    if (all(banner, recommended).length) return { status: 'conflict' };
     const identities = [
       ...document.querySelectorAll('link[rel="canonical"]'),
       ...all(banner, 'a[href*="/job_detail/"]')
@@ -499,9 +399,12 @@
     ].join(', ')).filter(node => !node.closest('.recommend-job, .job-recommend, .job-card-wrapper, .job-card-box, .similar-job'))
       .map(visibleText).filter(Boolean))];
     if (titles.length > 1 || companies.length > 1) return { status: 'conflict' };
-    const title = visibleText(titles[0]);
+    const title = decodeBossText(visibleText(titles[0]), digitMap).text;
+    if (title && expectedTitle && title !== decodeBossText(expectedTitle, digitMap).text) {
+      return { status: 'conflict' };
+    }
     const company = companies[0] || '';
-    if (!title || !company || title.normalize('NFKC').length > 255 || company.normalize('NFKC').length > 255) {
+    if (!title || (!bulk && !company) || title.normalize('NFKC').length > 255 || company.normalize('NFKC').length > 255) {
       return { status: 'unready' };
     }
 
@@ -509,7 +412,7 @@
     if (node && all(node, recommended).length) return { status: 'conflict' };
     const section = node?.closest('.job-detail-section') || node;
     const layout = node ? getComputedStyle(node) : null;
-    const raw = decodeBossMultilineText(node?.innerText || '').text;
+    const raw = decodeBossMultilineText(node?.innerText || '', digitMap).text;
     const folded = Boolean(node && (
       node.closest('.job-sec-text.is-collapsed, .job-sec-text.collapsed')
       || (node.scrollHeight > node.clientHeight && (Number(layout.webkitLineClamp) > 0 || /^(?:hidden|clip)$/.test(layout.overflowY)))
@@ -519,8 +422,8 @@
     const segment = extractJobDescriptionSegment(
       raw.replace(/\n\s*(?:展开全文|查看全文|显示更多|收起)\s*$/u, '')
     );
-    const cropped = segment.text.length > 30_000;
-    const description = segment.text.slice(0, 30_000);
+    const cropped = segment.text.length > MAX_CAPTURED_DESCRIPTION_CHARS;
+    const description = segment.text.slice(0, MAX_CAPTURED_DESCRIPTION_CHARS);
     const provenance = {
       descriptionSource: node ? 'selector:.job-sec-text' : '',
       descriptionSelectorTrust: node ? 'trusted' : '',
@@ -528,21 +431,19 @@
       descriptionStartMarker: segment.startMarker,
       descriptionStopMarker: segment.stopMarker,
       detailAttempted: true,
-      detailSucceeded: Boolean(node && raw)
+      detailSucceeded: Boolean(node && raw),
+      requirementReviewIneligibilityReasons: [
+        ...(folded ? ['visible_description_folded'] : []),
+        ...(cropped ? ['description_capture_limit'] : [])
+      ]
     };
     const quality = assessDescriptionQuality({ description, ...provenance });
-    if (folded || cropped) {
-      quality.descriptionQuality = description ? 'partial_jd' : 'unavailable';
-      quality.requirementReviewEligible = false;
-      quality.requirementReviewIneligibilityReasons = [
-        folded ? 'visible_description_folded' : 'description_capture_limit', 'missing_full_jd'
-      ];
-    }
     const areaText = visibleText(all(banner, '.job-info .text-city, .job-info .job-area, .job-info .job-location')[0]);
     const area = areaText && areaText.normalize('NFKC').length <= 255 ? areaText : null;
     const salaryText = visibleText(all(banner, '.name .salary, .job-salary, .salary')[0]);
-    const salary = salaryText.length <= 80 && decodeBossText(salaryText).unknownPua.length === 0
-      ? findSalaryInText(salaryText) : '';
+    const decodedSalary = decodeBossText(salaryText, digitMap);
+    const salary = salaryText.length <= 80 && !decodedSalary.unknownPua.length
+      ? findSalaryInText(decodedSalary.text) || (bulk ? decodedSalary.text : '') : '';
     const numbers = parseSalary(salary);
     const invalidSalary = [numbers.minK, numbers.maxK].some(value => value !== null && !Number.isFinite(value))
       || (numbers.minK !== null && numbers.maxK !== null && numbers.maxK < numbers.minK);
@@ -553,7 +454,12 @@
       salaryMinK: invalidSalary ? null : numbers.minK, salaryMaxK: invalidSalary ? null : numbers.maxK,
       description, ...provenance, ...quality,
       remoteStatus: remote.status, remoteConfidence: remote.confidence,
-      skills: extractSkills({ description })
+      skills: extractSkills({ description }),
+      ...(bulk ? {
+        recruiterActive: parseRecruiterActivity(visibleText(banner)).label,
+        publishedAt: (visibleText(banner).match(/发布于\s*([^\s]{2,20})/) || [])[1] || '',
+        puaDecodedCount: decodedSalary.decodedCount
+      } : {})
     } };
   }
 
@@ -562,7 +468,6 @@
     escapeRegExp,
     getElementText,
     isJobDetailHref,
-    chooseDescriptionCandidate,
     captureCurrentJob,
     extractDetail,
     extractList,

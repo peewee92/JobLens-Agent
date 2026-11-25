@@ -18,6 +18,7 @@ vm.runInContext(fs.readFileSync(require.resolve('../runner.js'), 'utf8'), contex
 const { assessDescriptionQuality } = context.BossJobFilterLib;
 const {
   normalizeJob,
+  mergeJobs,
   buildStatistics,
   buildRequirementReviewDataset,
   descriptionSimilarity,
@@ -46,6 +47,42 @@ const full = assessDescriptionQuality({
 assert.strictEqual(full.descriptionQuality, 'full_jd');
 assert.strictEqual(full.requirementReviewEligible, true);
 assert.ok(full.descriptionHash.startsWith('fnv1a32:'));
+
+const complete = {
+  description: fullDescription,
+  descriptionSource: 'selector:.job-sec-text',
+  descriptionSelectorTrust: 'trusted',
+  descriptionStartMarker: '职位描述',
+  detailCollectedAt: '2026-11-24T00:00:00Z',
+  detailAttempted: true,
+  detailSucceeded: true
+};
+for (const reason of ['visible_description_folded', 'description_capture_limit']) {
+  const fragment = {
+    ...complete,
+    description: fullDescription.repeat(2) + ' 需熟悉 Kubernetes。',
+    descriptionStartMarker: '',
+    detailCollectedAt: '2026-11-25T00:00:00Z',
+    requirementReviewIneligibilityReasons: [reason]
+  };
+  const checked = normalizeJob(normalizeJob(fragment));
+  assert.strictEqual(checked.descriptionQuality, 'partial_jd');
+  assert.ok(checked.requirementReviewIneligibilityReasons.includes(reason));
+  assert.strictEqual(buildRequirementReviewDataset([checked], {}, {}).jobs.length, 0);
+  for (const [a, b] of [[complete, fragment], [fragment, complete]]) {
+    const merged = mergeJobs(a, b);
+    assert.strictEqual(merged.description, complete.description);
+    assert.strictEqual(merged.descriptionStartMarker, complete.descriptionStartMarker);
+    assert.strictEqual(merged.detailCollectedAt, complete.detailCollectedAt);
+    assert.strictEqual(merged.requirementReviewEligible, true);
+    assert.strictEqual(merged.requirementReviewIneligibilityReasons.length, 0);
+    assert.ok(!merged.skills.includes('Kubernetes'));
+  }
+}
+const clipped = normalizeJob({ ...complete, description: fullDescription.repeat(200) });
+assert.strictEqual(clipped.description.length, 30_000);
+assert.strictEqual(clipped.requirementReviewEligible, false);
+assert.ok(clipped.requirementReviewIneligibilityReasons.includes('description_capture_limit'));
 
 const cardOnly = assessDescriptionQuality({
   description: '',

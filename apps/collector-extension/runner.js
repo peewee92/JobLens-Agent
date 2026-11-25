@@ -3,7 +3,9 @@
 
   const {
     VERSION,
+    MAX_CAPTURED_DESCRIPTION_CHARS,
     clean,
+    cleanMultiline,
     limitText,
     limitMultilineText,
     normalizeStringList,
@@ -192,7 +194,7 @@
   }
 
   function normalizeJob(raw = {}) {
-    const salaryText = raw.salary || raw.detailSalary || raw.rawText || raw.detailText || '';
+    const salaryText = raw.salary || raw.detailSalary || raw.rawText || '';
     const salary = parseSalary(salaryText, state.digitMap);
     const remote = detectRemote(raw);
     const relevance = scoreRelevance(raw);
@@ -224,7 +226,8 @@
     ], { separator: null, maxItems: 20, maxItemLength: 80 });
     const detailAttempted = Boolean(raw.detailAttempted);
     const detailSucceeded = Boolean(raw.detailSucceeded);
-    const description = limitMultilineText(raw.description, 30000);
+    const capturedDescription = cleanMultiline(raw.description);
+    const description = capturedDescription.slice(0, MAX_CAPTURED_DESCRIPTION_CHARS);
     const descriptionSource = limitText(raw.descriptionSource, 300);
     const descriptionSelectorTrust = limitText(raw.descriptionSelectorTrust, 40);
     const descriptionSanitized = Boolean(raw.descriptionSanitized);
@@ -235,6 +238,10 @@
       descriptionSource,
       descriptionSelectorTrust,
       descriptionSanitized,
+      requirementReviewIneligibilityReasons: capturedDescription.length > description.length
+        ? [...(Array.isArray(raw.requirementReviewIneligibilityReasons) ? raw.requirementReviewIneligibilityReasons : []),
+          'description_capture_limit']
+        : raw.requirementReviewIneligibilityReasons,
       detailAttempted,
       detailSucceeded
     });
@@ -362,7 +369,12 @@
     const previousSalaryValid = Number.isFinite(previous.salaryMinK);
     const nextSalaryValid = Number.isFinite(next.salaryMinK);
     const preferredSalary = nextSalaryValid || !previousSalaryValid ? next : previous;
-    const preferredDescription = next.description.length > previous.description.length ? next : previous;
+    const descriptionRank = job => !job.description ? 0 : job.requirementReviewEligible
+      ? (job.descriptionSelectorTrust === 'trusted' ? 4 : 3)
+      : (job.descriptionSelectorTrust === 'trusted' ? 2 : 1);
+    const preferredDescription = descriptionRank(next) > descriptionRank(previous)
+      || (descriptionRank(next) === descriptionRank(previous) && next.description.length > previous.description.length)
+      ? next : previous;
     const merged = {
       ...previous,
       ...Object.fromEntries(Object.entries(next).filter(([, value]) => (
@@ -392,14 +404,18 @@
       recruiterActive: next.recruiterActive || previous.recruiterActive,
       detailAttempted: previous.detailAttempted || next.detailAttempted,
       detailSucceeded: previous.detailSucceeded || next.detailSucceeded,
-      skills: normalizeStringList([previous.skills, next.skills], { separator: null, maxItems: 128, maxItemLength: 100 }),
+      // Recompute from the surviving card and description, not discarded versions.
+      skills: [],
       categories: normalizeStringList([previous.categories, next.categories], { separator: null, maxItems: 32, maxItemLength: 100 }),
-      description: chooseRicherMultilineText(previous.description, next.description, 30000),
+      description: preferredDescription.description,
       descriptionSource: preferredDescription.descriptionSource,
       descriptionSelectorTrust: preferredDescription.descriptionSelectorTrust,
       descriptionSanitized: preferredDescription.descriptionSanitized,
       descriptionStartMarker: preferredDescription.descriptionStartMarker,
       descriptionStopMarker: preferredDescription.descriptionStopMarker,
+      requirementReviewIneligibilityReasons: preferredDescription.requirementReviewIneligibilityReasons,
+      detailCollectedAt: preferredDescription.detailCollectedAt || '',
+      detailError: preferredDescription.detailError,
       detailText: chooseRicherMultilineText(previous.detailText, next.detailText, 50000),
       rawText: chooseRicherText(previous.rawText, next.rawText, 20000),
       originalRawText: chooseRicherText(previous.originalRawText, next.originalRawText, 20000),
@@ -437,7 +453,7 @@
 
   function classify(jobRaw, config, phase = 'final') {
     const job = normalizeJob(jobRaw);
-    const salary = parseSalary(job.salary || job.rawText || job.detailText, state.digitMap);
+    const salary = parseSalary(job.salary || job.rawText, state.digitMap);
     const remote = detectRemote(job);
     const flags = job.employmentFlags || employmentFlags(job);
     const recruiterActivityMaxDays = Math.max(0, Number(config.recruiterActivityMaxDays || 0));
@@ -711,6 +727,30 @@
     ]));
   }
 
+  function buildEvidenceCoverage(classified, finalJobs, config) {
+    const salary = { atOrAboveThreshold: 0, belowThreshold: 0, negotiable: 0, daily: 0, hourly: 0, unknown: 0 };
+    const remote = { confirmed: 0, notAttempted: 0, detailFailed: 0, checkedWithoutEvidence: 0, explicitlyUnsupported: 0 };
+    for (const item of classified) {
+      const type = item.salary.type;
+      const comparable = ['monthlyK', 'annualWan'].includes(type) && item.salary.minK != null;
+      salary[comparable ? (salaryPasses(item.salary, config) ? 'atOrAboveThreshold' : 'belowThreshold')
+        : (['negotiable', 'daily', 'hourly'].includes(type) ? type : 'unknown')] += 1;
+      if (!isRemoteJob(item.job)) continue;
+      const job = item.job;
+      remote[item.remote.matched ? 'confirmed'
+        : item.remote.status === 'rejected' ? 'explicitlyUnsupported'
+          : !job.detailAttempted ? 'notAttempted'
+            : job.detailSucceeded ? 'checkedWithoutEvidence' : 'detailFailed'] += 1;
+    }
+    return {
+      scopedCandidates: classified.length,
+      distinctIdentifiedJobs: new Set(classified.map(item => currentBossJobUrl(item.job.url)).filter(Boolean)).size,
+      retainedJobs: finalJobs.length,
+      salary,
+      remote
+    };
+  }
+
   function buildDiagnostics(rawJobs, uniqueJobs, classified, finalJobs, config, statistics) {
     const rejectedReasons = {};
     const samplesByReason = {};
@@ -773,6 +813,7 @@
       samplesByReason,
       pageStats: state.pageStats,
       searchCoverage: buildSearchCoverage(state.pageStats, classified),
+      evidenceCoverage: buildEvidenceCoverage(classified, finalJobs, config),
       statistics
     };
   }
@@ -969,7 +1010,7 @@
     const observedPage = result?.observedPage ?? null;
     const row = {
       status: 'unready', issue: result?.issue || 'no_readable_cards', observedPage,
-      jobs: [], cards: 0, newWithinQuery: 0, newWithinScope: 0,
+      jobs: [], cards: 0, newWithinQuery: 0, newWithinScope: 0, newJobUrlsWithinQuery: [],
       sameAsPreviousPage: false, noNewReads: 0
     };
     if (result?.blocked) {
@@ -990,13 +1031,14 @@
         if (!url || urls.has(url)) continue;
         urls.add(url);
         row.jobs.push({ ...job, url });
-        if (!history.seen.has(url)) row.newWithinQuery += 1;
+        if (!history.seen.has(url)) row.newJobUrlsWithinQuery.push(url);
         if (!scopeSeen.has(url)) row.newWithinScope += 1;
         history.seen.add(url);
         scopeSeen.add(url);
       }
       if (urls.size) {
         row.cards = urls.size;
+        row.newWithinQuery = row.newJobUrlsWithinQuery.length;
         row.sameAsPreviousPage = history.previous?.size === urls.size
           && [...urls].every(url => history.previous.has(url));
         row.status = result.lastPage ? 'last_page' : row.sameAsPreviousPage ? 'repeated' : 'read';
@@ -1016,12 +1058,13 @@
     const scopes = new Map();
     for (const { scope, scopeType, status, cards, newWithinScope } of pageStats) {
       if (!scopes.has(scope)) scopes.set(scope, {
-        scope, scopeType, requestedPages: 0, readPages: 0, rawHits: 0,
+        scope, scopeType, requestedPages: 0, readPages: 0, cardPages: 0, rawHits: 0,
         uniqueCards: 0, kept: 0, pageStatuses: {}, rejectedReasons: {}
       });
       const row = scopes.get(scope);
       row.requestedPages += 1;
       if (['read', 'repeated', 'last_page', 'no_results'].includes(status)) row.readPages += 1;
+      if (cards > 0) row.cardPages += 1;
       row.rawHits += cards;
       row.uniqueCards += newWithinScope;
       row.pageStatuses[status] = (row.pageStatuses[status] || 0) + 1;
@@ -1265,7 +1308,7 @@
           descriptionSanitized: Boolean(detail.descriptionSanitized),
           descriptionStartMarker: detail.descriptionStartMarker || '',
           descriptionStopMarker: detail.descriptionStopMarker || '',
-          detailText: detail.detailText || '',
+          requirementReviewIneligibilityReasons: detail.requirementReviewIneligibilityReasons || [],
           detailCollectedAt: detail.collectedAt || new Date().toISOString(),
           publishedAt: detail.publishedAt || '',
           recruiterActive: detail.recruiterActive || '',
@@ -1328,6 +1371,9 @@
   function renderDiagnostics(diagnostics) {
     const c = diagnostics.counts;
     log(`过滤诊断：原始 ${c.rawCards}，按范围去重 ${c.uniqueCardsBeforeFilter}，薪资可解析 ${c.salaryParsed}，其中字体解码 ${c.salaryDecodedFromPua}，最终 ${c.finalAfterCrossScopeDedupe}。`);
+    const { distinctIdentifiedJobs, salary, remote } = diagnostics.evidenceCoverage;
+    log(`按职位链接跨范围去重：${distinctIdentifiedJobs} 个候选。薪资低于门槛 ${salary.belowThreshold}，面议 ${salary.negotiable}，按天/次 ${salary.daily}，按小时 ${salary.hourly}，未知 ${salary.unknown}（按范围候选计）。`);
+    log(`远程范围候选：已确认 ${remote.confirmed}，未补采 ${remote.notAttempted}，详情失败 ${remote.detailFailed}，已查但无证据 ${remote.checkedWithoutEvidence}，明确不支持 ${remote.explicitlyUnsupported}。`);
     log(`详情补采：尝试 ${c.detailAttempted}，页面读取成功 ${c.detailSucceeded}，失败 ${c.detailFailed}；完整 JD ${c.fullJd}，可用于 Requirement 验收 ${c.requirementReviewEligible}。`);
     log(`招聘者活跃：卡片/详情已知 ${c.recruiterActivityKnownBeforeFinalFilter}，未知 ${c.recruiterActivityUnknown}；保留时仍未核实 ${c.recruiterActivityUnverifiedKept} 条（包括跨窗口标签）。`);
     for (const row of diagnostics.searchCoverage) {
@@ -1335,7 +1381,7 @@
         .map(([status, count]) => `${PAGE_STATUS_LABELS[status]} ${count}`).join('；');
       const mainReasons = Object.entries(row.rejectedReasons).sort((a, b) => b[1] - a[1]).slice(0, 3)
         .map(([reason, count]) => `${reason} ${count}`).join('；');
-      log(`${row.scope}：请求 ${row.requestedPages} 页，读到结果 ${row.readPages} 页（${statuses}）；命中 ${row.rawHits} 次，去重候选 ${row.uniqueCards} 条，保留 ${row.kept} 条（跨范围去重前）。${mainReasons ? `主要排除：${mainReasons}。` : ''}`);
+      log(`${row.scope}：请求 ${row.requestedPages} 页，已确认 ${row.readPages} 页（${statuses}），其中 ${row.cardPages} 页读到卡片；命中 ${row.rawHits} 次，去重候选 ${row.uniqueCards} 条，保留 ${row.kept} 条（跨范围去重前）。${mainReasons ? `主要排除：${mainReasons}。` : ''}`);
     }
     const reasons = Object.entries(diagnostics.rejectedReasons).map(([reason, count]) => `${reason} ${count}`).join('；');
     if (reasons) log(`过滤原因：${reasons}`);
@@ -1473,6 +1519,7 @@
     makeUrl,
     recordSearchPage,
     buildSearchCoverage,
+    buildEvidenceCoverage,
     collectSearchPages,
     run,
     remoteQueryFor,

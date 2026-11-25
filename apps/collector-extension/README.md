@@ -1,4 +1,4 @@
-# 岗位筛选 v1.6.1
+# 岗位筛选 v1.6.2
 
 一个运行在已登录 BOSS 直聘 Chrome 会话中的通用岗位搜索、采集、筛选与导出工具。
 
@@ -8,11 +8,15 @@
 
 批量诊断的 `pageStats` 记录每页请求页码、可确认的界面页码及新增链接；`searchCoverage` 按范围汇总请求、读到结果、去重和过滤。一次重复不会跳过第 3 页；读不到主列表不等于站点无结果。页码参数目前保持不变，是否翻到新结果以主列表链接和可见页码核对为准。
 
+`evidenceCoverage` 同时给出按范围候选、跨范围按职位链接去重和最终保留数。面议、日/时薪和低于门槛分列；远程范围的「未补采」「详情失败」「已查但无证据」都不是「明确不支持」。这些是候选的证据统计，不改变过滤门槛。
+
 列表延迟显示时，插件会在当前页等待；连续 3 页无法读取就停止打开新页。若没有读到任何岗位且存在无法确认的页，本轮只导出诊断、不覆盖上次结果；若已有岗位，则保留并标为搜索覆盖不完整。请先确认 BOSS 页面确实显示主列表，再用一个关键词、一页试跑。
 
 开了活跃度筛选时，只排除明确超期的岗位。无标签或 `2月内活跃` 这类跨窗口的标签标为未核实，不单独打开详情。混合补采默认 40 次，两队充足时按 30 条已通过岗位、10 条待核实远程分配；同一链接只读一次，空闲名额可互补。远程的证据门槛不变。
 
 详情遇到登录或安全验证时请在原标签页人工处理。等待超时后不会继续打开详情，插件会导出已有结果；`detailStopReason` 和 `detailTargetsUnattempted` 标记停止原因和计划内未尝试的条数。
+
+批量详情与快存共用可见主详情验证：无法确认岗位身份或来源冲突时不用该页字段，折叠或超限只保留片段，不进入岗位要求验收集。缺少可信薪资、活跃或发布时间时不从整页补值；列表卡片上的证据仍可保留。
 
 ## v1.6.0：当前岗位快存
 
@@ -196,27 +200,29 @@ Electron 开发工程师
 ## 新版导出文件名
 
 ```text
-boss-job-filter-v1.6.1-*.csv
-boss-job-filter-report-v1.6.1-*.json
-boss-job-filter-diagnostics-v1.6.1-*.json
-boss-job-filter-requirement-review-v1.6.1-*.json
-boss-job-filter-error-v1.6.1-*.json
-boss-job-filter-quick-v1.6.1-*.json
+boss-job-filter-v1.6.2-*.csv
+boss-job-filter-report-v1.6.2-*.json
+boss-job-filter-diagnostics-v1.6.2-*.json
+boss-job-filter-requirement-review-v1.6.2-*.json
+boss-job-filter-error-v1.6.2-*.json
+boss-job-filter-quick-v1.6.2-*.json
 ```
 
 旧版本已经保存的历史运行结果仍然可以通过插件读取和下载，不需要迁移。
+
+需对照两批历史岗位时，从仓库根目录运行 `node scripts/compare-collector-snapshots.cjs <旧报告.json> <新报告.json>`。支持历史岗位数组和完整报告，同目录按标准文件名读取对应诊断；缺字段记为未知。输出只含批次元数据、统计和脱敏职位编号，不包含正文或链接。「新增」指新快照首次出现，「正文变动」指两次采到的正文不同，两者都不代表网站的发布或更新日期。
 
 ## 安装或升级
 
 如果已经从本目录加载，更新代码后在 `chrome://extensions/` 点「重新加载」，无需卸载，可保留已有配置和上次结果。
 
-1. 如使用打包文件，先解压 `boss-job-filter-extension-v1.6.1.zip`；从仓库安装则直接使用本目录。
+1. 如使用打包文件，先解压 `boss-job-filter-extension-v1.6.2.zip`；从仓库安装则直接使用本目录。
 2. Chrome 打开 `chrome://extensions/`。
 3. 开启“开发者模式”。
 4. 删除或停用旧版，避免同时存在多个版本。
 5. 点击“加载已解压的扩展程序”。
-6. 选择解压后的 `boss-job-filter-extension-v1.6.1` 文件夹，或仓库中的 `apps/collector-extension`。
-7. 确认插件显示名称为 `岗位筛选`，版本为 `1.6.1`，然后刷新已打开的 BOSS 页面。
+6. 选择解压后的 `boss-job-filter-extension-v1.6.2` 文件夹，或仓库中的 `apps/collector-extension`。
+7. 确认插件显示名称为 `岗位筛选`，版本为 `1.6.2`，然后刷新已打开的 BOSS 页面。
 
 维护约定：插件修复或功能迭代后，提交前递增版本号，并同步检查扩展清单、页面显示、导出版本、后端兼容清单和更新记录。
 

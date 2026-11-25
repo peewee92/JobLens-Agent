@@ -304,7 +304,8 @@ async function loadState() {
   el('salaryMode').value = config.salaryMode || 'minGte';
   el('pagesPerQuery').value = config.pagesPerQuery ?? 2;
   el('remotePolicy').value = config.remotePolicy || 'cardOrDetail';
-  el('detailMode').value = [VERSION, '1.6.0', '1.5.0'].includes(config.version) ? (config.detailMode || 'matched') : 'matched';
+  const currentDetailModes = config.version === '1.5.0' || /^1\.6\.\d+$/.test(config.version || '');
+  el('detailMode').value = (config.version === VERSION || currentDetailModes) ? (config.detailMode || 'matched') : 'matched';
   el('detailLimit').value = config.detailLimit ?? 40;
   el('minRelevanceScore').value = config.minRelevanceScore ?? 20;
   el('recruiterActivityMaxDays').value = String(config.recruiterActivityMaxDays ?? 30);

@@ -33,7 +33,8 @@ const recommendationSelector = '.recommend-job, .job-recommend, .job-card-wrappe
 
 function capture({
   description = jd, fold, crop, recommendations, nestedRecommendations, duplicate, missing, noCompany,
-  canonical = jobUrl, href = jobUrl + '?sessionId=local-test#page', expectedUrl = jobUrl,
+  canonical = jobUrl, href = jobUrl + '?sessionId=local-test#page', expectedUrl = jobUrl, bulk = false,
+  cardTitle = '示例工程师', bannerText = '',
   title = '示例工程师 - BOSS直聘', dialog = '', inProgress = false, area = '深圳', salary = '20-30K'
 } = {}) {
   const controls = 'a, button, [role="button"], .show-more, .expand-btn, .text-more';
@@ -45,7 +46,7 @@ function capture({
       [recommendationSelector]: nestedRecommendations ? [element('推荐职位')] : []
     }
   });
-  const banner = element('', { children: {
+  const banner = element(bannerText, { children: {
     h1: [element('示例工程师')],
     '.job-info .text-city, .job-info .job-area, .job-info .job-location': [element(area)],
     '.name .salary, .job-salary, .salary': [element(salary)]
@@ -73,8 +74,33 @@ function capture({
     getComputedStyle: node => ({ visibility: 'visible', webkitLineClamp: node.clamp })
   });
   for (const script of ['lib.js', 'content.js']) vm.runInContext(source(script), context);
-  return context.BossAiContentInternals.captureCurrentJob(expectedUrl);
+  const { captureCurrentJob, extractDetail } = context.BossAiContentInternals;
+  return bulk ? extractDetail({ url: expectedUrl, title: cardTitle }) : captureCurrentJob(expectedUrl);
 }
+
+test('bulk uses the same bounded detail and never fills fields from the whole page', () => {
+  const detail = capture({ bulk: true, recommendations: true, bannerText: '刚刚活跃' });
+  assert.equal(detail.description, jd);
+  assert.equal(detail.requirementReviewEligible, true);
+  assert.equal(detail.salary, '20-30K');
+  assert.equal(detail.recruiterActive, '刚刚活跃');
+  assert.equal(detail.publishedAt, '');
+  assert.equal('detailText' in detail, false);
+});
+
+test('bulk rejects stale identity and carries visible folding or clipping as blockers', () => {
+  for (const options of [{ canonical: anotherUrl }, { cardTitle: '别的岗位' },
+    { nestedRecommendations: true }, { duplicate: true }, { missing: true }]) {
+    const detail = capture({ bulk: true, ...options });
+    assert.ok(detail.error);
+    assert.equal(detail.description, undefined);
+  }
+  for (const options of [{ fold: 'clamp' }, { crop: true }]) {
+    const detail = capture({ bulk: true, ...options });
+    assert.equal(detail.descriptionQuality, 'partial_jd');
+    assert.equal(detail.requirementReviewEligible, false);
+  }
+});
 
 test('reads only the trusted visible job, excludes recommendations, and strips the URL query/hash', () => {
   const { status, job } = capture({ recommendations: true });
@@ -135,8 +161,8 @@ if (process.env.JOBLENS_PRIVATE_JD_FIXTURE) {
     assert.equal(pairs.length, 3);
     for (const pair of pairs) {
       assert.ok(pair.referenceDescription.startsWith(pair.description), pair.id);
-      assert.equal(capture({ description: pair.description, fold: 'button' }).job.requirementReviewEligible, false, pair.id);
-      assert.equal(capture({ description: pair.referenceDescription }).job.requirementReviewEligible, true, pair.id);
+      assert.equal(capture({ bulk: true, description: pair.description, fold: 'button' }).requirementReviewEligible, false, pair.id);
+      assert.equal(capture({ bulk: true, description: pair.referenceDescription }).requirementReviewEligible, true, pair.id);
     }
   });
 }

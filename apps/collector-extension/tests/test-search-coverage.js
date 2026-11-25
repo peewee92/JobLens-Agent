@@ -2,13 +2,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
+const { snapshot, compareSnapshots } = require('../../../scripts/compare-collector-snapshots.cjs');
 
 const { version } = require('../manifest.json');
 const context = vm.createContext({ URL, URLSearchParams, __BOSS_JOB_FILTER_TEST__: true });
 for (const file of ['lib.js', 'runner.js', 'content.js']) {
   vm.runInContext(fs.readFileSync(require.resolve('../' + file), 'utf8'), context, { filename: file });
 }
-const { recordSearchPage, buildSearchCoverage } = context.BossAiRunnerInternals;
+const { recordSearchPage, buildSearchCoverage, buildEvidenceCoverage, classify } = context.BossAiRunnerInternals;
 const { extractDetail, extractList, scrapeSearchPage } = context.BossAiContentInternals;
 const url = id => `https://www.zhipin.com/job_detail/example-${id}.html`;
 const scope = { scope: '武汉', scopeType: 'city', cityName: '武汉', cityCode: '101200100', searchQuery: 'AI' };
@@ -27,6 +28,7 @@ test('checks actual link sets; one repeated page does not skip page 3', () => {
   const third = take(3, page(3, ['b', 'c']));
   assert.equal(third.status, 'read');
   assert.equal(third.newWithinQuery, 1);
+  assert.deepEqual(Array.from(third.newJobUrlsWithinQuery), [url('c')]);
   assert.equal(third.newWithinScope, 1);
   assert.equal(third.noNewReads, 0);
   assert.equal(take(4, page(4, ['a'])).sameAsPreviousPage, false);
@@ -73,9 +75,51 @@ test('coverage separates requested and read pages from deduped candidates and sc
     { job: { ...remote, url: url('a') }, keep: true }
   ]);
   assert.deepEqual(Array.from(coverage, row => [
-    row.scope, row.requestedPages, row.readPages, row.rawHits, row.uniqueCards, row.kept
-  ]), [['武汉', 3, 2, 3, 3, 1], ['全国远程', 2, 1, 1, 1, 1]]);
+    row.scope, row.requestedPages, row.readPages, row.cardPages, row.rawHits, row.uniqueCards, row.kept
+  ]), [['武汉', 3, 2, 1, 3, 3, 1], ['全国远程', 2, 1, 1, 1, 1, 1]]);
   assert.equal(coverage[0].rejectedReasons['薪资低于阈值'], 1);
+});
+
+test('evidence coverage separates remote inspection outcomes and incomparable salary from below-threshold salary', () => {
+  const config = { minSalaryK: 14, remotePolicy: 'cardOrDetail' };
+  const rows = [
+    { url: url('a'), salary: '20-30K', title: '后端工程师（全国远程）' },
+    { url: url('b'), salary: '面议' },
+    { url: url('c'), salary: '300-500元/天', detailAttempted: true },
+    { url: url('d'), salary: '80-90元/小时', detailAttempted: true, detailSucceeded: true },
+    { url: url('e'), salary: '8-10K', description: '不接受远程办公。' },
+    { url: url('a') + '?track=test', salary: '', scopeType: 'city', scope: '武汉', detailText: '30-40K Kubernetes' }
+  ].map(row => classify({ scopeType: 'remote', scope: '全国远程', ...row }, config));
+  const result = JSON.parse(JSON.stringify(buildEvidenceCoverage(rows, [rows[0].job], config)));
+  assert.deepEqual(result, {
+    scopedCandidates: 6, distinctIdentifiedJobs: 5, retainedJobs: 1,
+    salary: { atOrAboveThreshold: 1, belowThreshold: 1, negotiable: 1, daily: 1, hourly: 1, unknown: 1 },
+    remote: { confirmed: 1, notAttempted: 1, detailFailed: 1, checkedWithoutEvidence: 1, explicitlyUnsupported: 1 }
+  });
+  assert.equal(rows.at(-1).job.skills.includes('Kubernetes'), false);
+  assert.equal(rows.at(-1).keep, false);
+});
+
+test('snapshot reconciliation uses canonical IDs and distinguishes text changes from missing evidence', () => {
+  const before = snapshot([
+    { link: url('a') + '?track=old', description: '旧正文' },
+    { link: url('b'), description: '原文' },
+    { link: url('b'), description: '有冲突的重复项' },
+    { link: 'https://example.com/job_detail/example-fake.html' }
+  ]);
+  const after = snapshot({ version, jobs: [
+    { url: url('a') + '#after', description: '新正文', descriptionQuality: 'full_jd', requirementReviewEligible: true },
+    { url: url('b') },
+    { url: url('c'), description: '初次采到', descriptionQuality: 'full_jd', requirementReviewEligible: true }
+  ] }, { pageStats: [{ status: 'read' }, { cards: 0 }, { status: 'unready' }] });
+  const result = compareSnapshots(before, after);
+  assert.deepEqual(result.counts, { newToSnapshot: 1, repeated: 2, bodyChanged: 1, insufficientEvidence: 2 });
+  assert.equal(result.before.version, null);
+  assert.equal(result.before.recordedPageAttempts, null);
+  assert.equal(result.before.duplicateRows, 1);
+  assert.equal(result.before.withoutIdentity, 1);
+  assert.equal(result.after.pageStatuses.unknown, 1);
+  assert.doesNotMatch(JSON.stringify(result), /zhipin|旧正文|新正文/);
 });
 
 function element(text = '', options = {}) {
@@ -407,6 +451,17 @@ test('a verification actually cleared by the user and an ordinary read failure d
   assert.deepEqual(Array.from(output, job => job.detailSucceeded), [true, false, true]);
   assert.equal(totals.detailTargetsUnattempted, 0);
   assert.equal(totals.detailStopReason, null);
+});
+
+test('detail enrichment carries observed folding into the normalized report', async () => {
+  const harness = detailHarness(() => ({
+    collectedAt: '2026-01-01', description: '岗位职责：负责开发和运维。任职要求：熟悉 Python。'.repeat(12),
+    descriptionSource: 'selector:.job-sec-text', descriptionSelectorTrust: 'trusted',
+    requirementReviewIneligibilityReasons: ['visible_description_folded']
+  }));
+  const { output } = await harness.collect();
+  assert.ok(output.every(job => job.detailSucceeded && !job.requirementReviewEligible));
+  assert.ok(output.every(job => job.descriptionQuality === 'partial_jd'));
 });
 
 
