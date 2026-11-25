@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
 
+const { version } = require('../manifest.json');
 const source = name => fs.readFileSync(require.resolve('../' + name), 'utf8');
 const jobUrl = 'https://www.zhipin.com/job_detail/testAB12.html';
 const anotherUrl = 'https://www.zhipin.com/job_detail/testCD34.html';
@@ -206,7 +207,7 @@ test('explicit confirmation posts a single Collector report and opens the matchi
   assert.equal(options.credentials, 'omit');
   assert.ok(options.signal instanceof AbortSignal);
   const report = JSON.parse(options.body);
-  assert.equal(report.version, '1.6.0');
+  assert.equal(report.version, version);
   assert.equal(report.jobs.length, 1);
   assert.equal(report.jobs[0].description, jd);
   assert.deepEqual(report.candidates, []);
@@ -275,7 +276,7 @@ test('unconfirmed sync retains the draft and compatibility JSON; explicit retry 
   assert.equal(reopened.posts.length, 0);
   assert.equal(reopened.get('quickDescription').value, jd);
   await reopened.click('quickDownload');
-  assert.equal(reopened.downloads[0][0].startsWith('boss-job-filter-quick-v1.6.0-'), true);
+  assert.ok(reopened.downloads[0][0].startsWith(`boss-job-filter-quick-v${version}-`));
   assert.deepEqual(JSON.parse(reopened.downloads[0][2]), JSON.parse(p.posts[0].options.body));
   assert.equal(reopened.posts.length, 0);
 

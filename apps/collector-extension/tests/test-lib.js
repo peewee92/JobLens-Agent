@@ -7,6 +7,15 @@ context.globalThis = context;
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(require.resolve('../lib.js'), 'utf8'), context);
 const lib = context.BossJobFilterLib;
+const manifest = require('../manifest.json');
+const versionLabel = `v${manifest.version}`;
+assert.strictEqual(lib.VERSION, manifest.version, 'export version must match Chrome manifest');
+assert.ok(manifest.action.default_title.endsWith(versionLabel));
+for (const file of ['popup.html', 'runner.html']) {
+  const html = fs.readFileSync(require.resolve('../' + file), 'utf8');
+  assert.ok(html.includes(`${versionLabel}</title>`), `${file} title must match Chrome manifest`);
+  assert.ok(html.includes(`<small>${versionLabel}</small>`), `${file} heading must match Chrome manifest`);
+}
 
 assert.strictEqual(
   lib.cleanMultiline('岗位职责：\r\n  1. 负责 Agent  开发\n\n\n任职要求：\n\t2. 熟悉 Python'),

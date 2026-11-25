@@ -3,12 +3,13 @@ const fs = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
 
+const { version } = require('../manifest.json');
 const context = vm.createContext({ URL, URLSearchParams, __BOSS_JOB_FILTER_TEST__: true });
 for (const file of ['lib.js', 'runner.js', 'content.js']) {
   vm.runInContext(fs.readFileSync(require.resolve('../' + file), 'utf8'), context, { filename: file });
 }
-const { recordSearchPage, buildSearchCoverage, collectSearchPages } = context.BossAiRunnerInternals;
-const { extractDetail, extractList } = context.BossAiContentInternals;
+const { recordSearchPage, buildSearchCoverage } = context.BossAiRunnerInternals;
+const { extractDetail, extractList, scrapeSearchPage } = context.BossAiContentInternals;
 const url = id => `https://www.zhipin.com/job_detail/example-${id}.html`;
 const scope = { scope: '武汉', scopeType: 'city', cityName: '武汉', cityCode: '101200100', searchQuery: 'AI' };
 const page = (n, ids, extra = {}) => ({ observedPage: n, pageState: 'read', jobs: ids.map(id => ({ url: url(id) })), ...extra });
@@ -81,6 +82,7 @@ function element(text = '', options = {}) {
   return {
     innerText: text,
     href: options.href,
+    value: options.value,
     getClientRects: () => options.hidden ? [] : [{}],
     getAttribute: key => options.attributes?.[key] ?? null,
     querySelector: key => options.one?.[key] ?? null,
@@ -113,7 +115,9 @@ test('content reads the existing main list only and distinguishes explicit empty
   };
   const meta = { ...scope, page: 1 };
   setPage([validList]);
-  const result = extractList(meta);
+  assert.equal(extractList(meta).issue, 'visible_page_mismatch');
+  setPage([validList], '/web/geek/jobs?query=AI&city=101200100&page=2');
+  const result = extractList({ ...meta, page: 2 });
   assert.deepEqual(Array.from(result.jobs, j => j.url), [url('a')]);
   assert.equal(result.observedPage, 2);
   assert.equal(result.lastPage, true);
@@ -127,18 +131,92 @@ test('content reads the existing main list only and distinguishes explicit empty
   assert.equal(extractList(meta).pageState, 'unready');
 });
 
+test('search shell and unrecognized lists are diagnosed without taking links outside the main list', () => {
+  const meta = { ...scope, page: 1 };
+  const recommended = element('推荐岗位', { href: url('recommend'), closest: key =>
+    key.includes('.recommend-job') ? {} : null });
+  const footer = element('职位搜索', { href: 'https://www.zhipin.com/job_detail/' });
+  const loose = element('未识别容器内的岗位', { href: url('loose') });
+  const setDocument = ({ readyState = 'complete', lists = [], anchors = [] } = {}) => {
+    context.location = new URL('https://www.zhipin.com/web/geek/jobs?query=AI&city=101200100');
+    context.getComputedStyle = () => ({ visibility: 'visible' });
+    context.document = {
+      title: '', readyState,
+      querySelectorAll: key => ({
+        input: [element('', { value: 'AI' })],
+        '.job-list-box': lists,
+        'a[href*="/job_detail/"]': anchors
+      })[key] || []
+    };
+  };
+  for (const [doc, issue] of [
+    [{ readyState: 'loading' }, 'document_loading'],
+    [{ anchors: [footer, recommended] }, 'search_shell_without_results'],
+    [{ anchors: [footer, loose] }, 'main_list_unrecognized'],
+    [{ lists: [element(), element()], anchors: [loose] }, 'main_list_ambiguous']
+  ]) {
+    setDocument(doc);
+    const result = extractList(meta);
+    assert.equal(result.pageState, 'unready');
+    assert.equal(result.issue, issue);
+    assert.equal(result.jobs.length, 0);
+  }
+});
 
-test('batch loop reaches page 3 on overlap or unread page and stops on a confirmed last page', async () => {
+test('waits for delayed main cards without scrolling an unread or verification page', async () => {
+  const meta = { ...scope, page: 1 };
+  const card = element('后端工程师 20-30K', { one: { '.job-name': element('后端工程师') } });
+  const anchor = element('后端工程师', { href: url('delayed'), closest: key =>
+    key.includes('.job-card-wrapper') ? card : null });
+  const list = element('', { contains: [card], many: { 'a[href*="/job_detail/"]': [anchor] } });
+  for (const [scenario, expected, ticks] of [
+    ['delayed', 'read', 2], ['shell', 'unready', 16], ['verification', 'blocked', 1], ['empty', 'no_results', 0]
+  ]) {
+    let tick = 0;
+    let scrolls = 0;
+    context.location = new URL('https://www.zhipin.com/web/geek/jobs?query=AI&city=101200100');
+    context.window = { scrollTo: () => { ++scrolls; } };
+    context.getComputedStyle = () => ({ visibility: 'visible' });
+    context.setTimeout = (callback, ms) => queueMicrotask(() => {
+      if (ms === 500) ++tick;
+      callback();
+    });
+    context.document = {
+      get title() { return scenario === 'verification' && tick ? '请完成安全验证' : ''; },
+      readyState: 'complete',
+      body: { scrollHeight: 600 },
+      querySelectorAll(key) {
+        if (key !== '.job-list-box') return [];
+        if (scenario === 'empty') return [element('暂无相关职位')];
+        return scenario === 'delayed' && tick >= 2 ? [list] : [];
+      }
+    };
+    const outcome = await scrapeSearchPage(meta, {});
+    assert.equal(outcome.pageState, expected, scenario);
+    assert.equal(tick, ticks, scenario);
+    assert.equal(scrolls > 0, scenario === 'delayed', scenario);
+    assert.deepEqual(Array.from(outcome.jobs, job => job.url), scenario === 'delayed' ? [url('delayed')] : []);
+  }
+});
+
+function searchHarness(readPage, config = {}) {
+  const local = vm.createContext({ URL, URLSearchParams, Blob, __BOSS_JOB_FILTER_TEST__: true });
   const elements = new Map();
   const requested = [];
   const listeners = new Set();
-  context.setTimeout = (callback, ms) => { if (ms !== 70_000) queueMicrotask(callback); };
-  context.clearTimeout = () => {};
-  context.document = { getElementById(id) {
+  const downloads = [];
+  const saved = [];
+  const pendingConfig = {
+    scopes: { wuhan: true }, keywords: ['first', 'second'], pagesPerQuery: 3,
+    detailMode: 'off', smartStop: true, ...config
+  };
+  local.setTimeout = (callback, ms) => { if (ms !== 70_000 && ms !== 30_000) queueMicrotask(callback); };
+  local.clearTimeout = () => {};
+  local.document = { getElementById(id) {
     if (!elements.has(id)) elements.set(id, { textContent: '' });
     return elements.get(id);
   } };
-  context.chrome = { tabs: {
+  local.chrome = { tabs: {
     create: async () => ({ id: 7 }),
     onUpdated: {
       addListener: listener => listeners.add(listener),
@@ -151,20 +229,103 @@ test('batch loop reaches page 3 on overlap or unread page and stops on a confirm
         for (const listener of listeners) listener(id, { status: 'complete' });
       }
     },
-    async sendMessage(_id, { meta }) {
-      if (meta.searchKeyword === 'end') return page(1, ['a'], { lastPage: true });
-      if (meta.searchKeyword === 'unready' && meta.page === 2) return { jobs: [], pageState: 'unready' };
-      return page(meta.page, [meta.page === 3 ? 'new' : 'a']);
+    async sendMessage(_id, { type, meta }) { return readPage(meta, type); }
+  }, storage: { local: {
+    async get() { return { pendingConfig }; },
+    async set(data) { saved.push(data); }
+  } }, downloads: {
+    async download({ filename, url }) {
+      const data = await (await fetch(url)).text();
+      URL.revokeObjectURL(url);
+      downloads.push({ filename, data });
     }
   } };
-  await collectSearchPages({ scopes: { wuhan: true }, keywords: ['overlap', 'unready', 'end'], pagesPerQuery: 3, smartStop: true });
-  assert.deepEqual(requested, [
+  for (const file of ['lib.js', 'runner.js']) {
+    vm.runInContext(fs.readFileSync(require.resolve('../' + file), 'utf8'), local, { filename: file });
+  }
+  return { ...local.BossAiRunnerInternals, requested, elements, downloads, saved, config: pendingConfig, document: local.document };
+}
+
+test('batch loop reaches page 3 on overlap or unread page and stops on a confirmed last page', async () => {
+  const harness = searchHarness(meta => {
+    if (meta.searchKeyword === 'end') return page(1, ['a'], { lastPage: true });
+    if (meta.searchKeyword === 'unready' && meta.page === 2) return { jobs: [], pageState: 'unready' };
+    return page(meta.page, [meta.page === 3 ? 'new' : 'a']);
+  }, { keywords: ['overlap', 'unready', 'end'] });
+  await harness.collectSearchPages(harness.config);
+  assert.deepEqual(harness.requested, [
     ['overlap', 1], ['overlap', 2], ['overlap', 3], ['unready', 1], ['unready', 2], ['unready', 3], ['end', 1]
   ]);
-  const log = elements.get('log').textContent;
+  const log = harness.elements.get('log').textContent;
   assert.match(log, /链接集合与上一页相同/);
   assert.match(log, /页面未就绪或无法确认/);
   assert.match(log, /站点标记末页/);
+});
+
+const unreadShell = { pageState: 'unready', issue: 'search_shell_without_results', jobs: [] };
+
+test('114-page empty-shell batch stops after three reads and exports diagnostics only', async () => {
+  const harness = searchHarness(() => unreadShell, {
+    scopes: { wuhan: true, remote: true }, keywords: Array.from({ length: 19 }, (_, i) => `keyword ${i}`),
+    smartStop: false
+  });
+  await harness.run();
+  assert.equal(harness.requested.length, 3);
+  assert.equal(harness.saved.length, 0); // Keep any previous successful report in storage.
+  assert.equal(harness.downloads.length, 1);
+  assert.ok(harness.downloads[0].filename.startsWith(`boss-job-filter-diagnostics-v${version}-`));
+  const diagnostic = JSON.parse(harness.downloads[0].data);
+  assert.equal(diagnostic.version, version);
+  assert.equal(diagnostic.searchPageLimit, 114);
+  assert.equal(diagnostic.searchStopReason, 'consecutive_unread_pages');
+  assert.equal(diagnostic.counts.rawCards, 0);
+  assert.equal(diagnostic.pageStats.length, 3);
+  assert.match(harness.document.title, /采集失败/);
+  assert.doesNotMatch(harness.elements.get('log').textContent, /占位最多的过滤原因/);
+});
+
+test('a one-page unread trial is not successful zero; site-confirmed no results still is', async () => {
+  for (const [result, failure] of [[unreadShell, true], [{ pageState: 'no_results', jobs: [] }, false]]) {
+    const harness = searchHarness(() => result, { keywords: ['first'], pagesPerQuery: 1 });
+    await harness.run();
+    assert.equal(harness.requested.length, 1);
+    assert.equal(harness.saved.length, failure ? 0 : 1);
+    assert.equal(harness.downloads.length, failure ? 1 : 4);
+    assert.match(harness.document.title, failure ? /采集失败/ : /完成（站点明确无结果）/);
+    assert.match(harness.elements.get('log').textContent, failure ? /没有读到岗位卡片/ : /没有岗位进入过滤/);
+    assert.doesNotMatch(harness.elements.get('log').textContent, /占位最多的过滤原因/);
+  }
+});
+
+test('a real card excluded by the salary filter remains a successful zero with the filter reason', async () => {
+  const harness = searchHarness(() => ({
+    ...page(1, []), jobs: [{ ...scope, url: url('lowpay'), title: '后端工程师', salary: '8-10K' }]
+  }), { keywords: ['AI'], pagesPerQuery: 1, minSalaryK: 14 });
+  await harness.run();
+  assert.match(harness.document.title, /^完成：筛选出 0 条岗位/);
+  assert.match(harness.elements.get('log').textContent, /占位最多的过滤原因：薪资低于阈值 1 条/);
+  assert.ok(harness.downloads.every(({ filename }) => filename.includes(`-v${version}-`)));
+  assert.equal(harness.saved[0].lastRun.report.version, version);
+  assert.equal(harness.saved[0].lastRun.report.candidates.length, 1);
+  assert.equal(harness.saved[0].lastRun.report.jobs.length, 0);
+});
+
+test('confirmed empty page resets consecutive failures; cutoff preserves collected cards and skips new details', async () => {
+  const seenTypes = [];
+  const harness = searchHarness((meta, type) => {
+    seenTypes.push(type);
+    if (meta.searchKeyword === 'first' && meta.page === 1) {
+      return { ...page(1, []), jobs: [{ url: url('saved'), title: '示例岗位', salary: '20-30K' }] };
+    }
+    if (meta.searchKeyword === 'second') return { pageState: 'no_results', jobs: [] };
+    return unreadShell;
+  }, { keywords: ['first', 'second', 'third', 'unused'], detailMode: 'matched' });
+  await harness.run();
+  assert.deepEqual(harness.requested.map(([key]) => key), ['first', 'first', 'first', 'second', 'third', 'third', 'third']);
+  assert.ok(seenTypes.every(type => type === 'SCRAPE_PAGE'));
+  assert.equal(harness.saved[0].lastRun.diagnostics.counts.rawCards, 1);
+  assert.equal(harness.saved[0].lastRun.report.candidates.length, 1);
+  assert.match(harness.document.title, /部分完成/);
 });
 
 function detailHarness(readDetail) {

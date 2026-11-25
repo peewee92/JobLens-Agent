@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>岗位筛选 v1.6.0</title>
+  <title>岗位筛选 v1.6.1</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
   <main>
     <header class="app-header">
       <div>
-        <h1>岗位筛选 <small>v1.6.0</small></h1>
+        <h1>岗位筛选 <small>v1.6.1</small></h1>
         <p>适用于 BOSS 直聘的通用岗位搜索与筛选工具。</p>
       </div>
     </header>
@@ -153,7 +153,7 @@
           <label>最多打开多少个详情页 <span class="help-icon" tabindex="0" data-tooltip="限制本次最多补采多少个岗位详情。太低会影响远程确认和完整 JD 数量，但不会扩大 BOSS 搜索范围。">?</span>
             <input id="detailLimit" type="number" min="0" max="200" value="40">
           </label>
-          <label>什么时候提前停止翻页 <span class="help-icon" tabindex="0" data-tooltip="连续两次读到列表但没有新岗位时提前停；一次重复或页面没读到不会触发。如果你想强制把设定页数全部扫完，可关闭提前停止。">?</span>
+          <label>什么时候提前停止翻页 <span class="help-icon" tabindex="0" data-tooltip="开启时，连续两次读到列表但没有新岗位就提前停。关闭后仍会在站点明确显示无结果、到达末页或连续三页无法读取时停止。">?</span>
             <select id="smartStop">
               <option value="true">连续没有新岗位就提前停止（推荐）</option>
               <option value="false">按设定页数全部搜索</option>

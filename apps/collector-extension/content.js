@@ -151,6 +151,7 @@
   }
 
   const RECOMMENDATIONS = '.recommend-job, .job-recommend, .similar-job, aside';
+  const JOB_LINK_SELECTOR = 'a[href*="/job_detail/"]';
   const VERIFICATION_TEXT = /安全验证|请完成验证|滑动验证|访问过于频繁|异常访问|系统检测到异常/;
   const visible = node => node.getClientRects().length > 0
     && !node.closest('[hidden], [aria-hidden="true"]')
@@ -166,16 +167,18 @@
         VERIFICATION_TEXT.test(visibleText(node)) || /请登录|登录后/.test(visibleText(node)));
   }
 
-  async function autoScroll() {
+  async function autoScroll(canScroll) {
     const maxSteps = 8;
     let previousHeight = 0;
     for (let i = 1; i <= maxSteps; i += 1) {
+      if (!canScroll()) return;
       const height = document.body.scrollHeight;
       window.scrollTo(0, Math.floor(height * i / maxSteps));
       await new Promise(resolve => setTimeout(resolve, 380));
       if (height === previousHeight && i >= 5) break;
       previousHeight = height;
     }
+    if (!canScroll()) return;
     window.scrollTo(0, 0);
     await new Promise(resolve => setTimeout(resolve, 700));
   }
@@ -194,16 +197,29 @@
     ) || anchor.parentElement;
   }
 
+  function searchContextMatches(meta) {
+    const params = new URL(location.href).searchParams;
+    return location.origin === 'https://www.zhipin.com' && location.pathname === '/web/geek/jobs'
+      && params.get('query') === meta.searchQuery && params.get('city') === String(meta.cityCode)
+      && Number(params.get('page') || 1) === meta.page;
+  }
+
   function extractList(meta = {}, initialDigitMap = {}) {
     const pageFailure = (pageState, issue = '') => ({ jobs: [], pageState, issue, blocked: pageState === 'blocked' });
     if (hasBlockingOverlay()) return pageFailure('blocked');
-    const params = new URL(location.href).searchParams;
-    if (location.origin !== 'https://www.zhipin.com' || location.pathname !== '/web/geek/jobs'
-      || params.get('query') !== meta.searchQuery || params.get('city') !== String(meta.cityCode)
-      || Number(params.get('page') || 1) !== meta.page) return pageFailure('unready', 'search_context_mismatch');
+    if (!searchContextMatches(meta)) return pageFailure('unready', 'search_context_mismatch');
 
-    const lists = allVisible(document, '.job-list-box').filter(node => !node.closest(RECOMMENDATIONS));
-    if (document.readyState === 'loading' || lists.length !== 1) return pageFailure('unready', 'main_list_unavailable');
+    if (document.readyState === 'loading') return pageFailure('unready', 'document_loading');
+    const outsideRecommendations = node => !node.closest(RECOMMENDATIONS);
+    const lists = allVisible(document, '.job-list-box').filter(outsideRecommendations);
+    if (lists.length > 1) return pageFailure('unready', 'main_list_ambiguous');
+    if (!lists.length) {
+      const hasJobLinks = allVisible(document, JOB_LINK_SELECTOR).some(node =>
+        outsideRecommendations(node) && currentBossJobUrl(node.href));
+      if (hasJobLinks) return pageFailure('unready', 'main_list_unrecognized');
+      const hasSearchInput = allVisible(document, 'input').some(node => node.value === meta.searchQuery);
+      return pageFailure('unready', hasSearchInput ? 'search_shell_without_results' : 'main_list_unavailable');
+    }
     const list = lists[0];
     // Observe standard semantics when supplied. Do not infer the active page
     // from the URL or guess site-specific controls.
@@ -211,6 +227,9 @@
     const activePage = activePages.length === 1 ? activePages[0] : null;
     const label = visibleText(activePage);
     const observedPage = /^\d{1,3}$/.test(label) && Number(label) > 0 ? Number(label) : null;
+    if (observedPage !== null && observedPage !== meta.page) {
+      return { ...pageFailure('unready', 'visible_page_mismatch'), observedPage };
+    }
     const next = observedPage !== null ? activePage.closest('nav')?.querySelector('[rel~="next"]') : null;
     const lastPage = Boolean(next && visible(next)
       && (next.disabled === true || next.getAttribute('aria-disabled') === 'true'));
@@ -235,7 +254,7 @@
       ]
     };
 
-    const anchors = allVisible(list, 'a[href*="/job_detail/"]').filter(anchor =>
+    const anchors = allVisible(list, JOB_LINK_SELECTOR).filter(anchor =>
       !anchor.closest(RECOMMENDATIONS) && currentBossJobUrl(anchor.href));
     const cardFor = new Map(anchors.map(anchor => [anchor, getCardForAnchor(anchor)]).filter(([, card]) =>
       card && card !== list && list.contains(card)));
@@ -328,6 +347,19 @@
         unknownPua: pageDecoded.unknownPua
       }
     };
+  }
+
+  async function scrapeSearchPage(meta, digitMap) {
+    // Navigation complete does not imply that the search application has rendered.
+    // Wait on the same page for 16 half-second ticks; never scroll an unread shell.
+    let result = extractList(meta, digitMap);
+    for (let tick = 0; result.pageState === 'unready' && tick < 16; tick += 1) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      result = extractList(meta, digitMap);
+    }
+    if (result.pageState !== 'read') return result;
+    await autoScroll(() => searchContextMatches(meta) && !hasBlockingOverlay());
+    return extractList(meta, result.digitMap);
   }
 
   const DESCRIPTION_SELECTOR_RULES = [
@@ -533,7 +565,8 @@
     chooseDescriptionCandidate,
     captureCurrentJob,
     extractDetail,
-    extractList
+    extractList,
+    scrapeSearchPage
   };
   if (globalThis.__BOSS_JOB_FILTER_TEST__) return;
 
@@ -553,10 +586,7 @@
     }
 
     if (message?.type === 'SCRAPE_PAGE') {
-      (async () => {
-        if (!hasBlockingOverlay()) await autoScroll();
-        sendResponse(extractList(message.meta || {}, message.digitMap || {}));
-      })().catch(error => sendResponse({
+      scrapeSearchPage(message.meta || {}, message.digitMap || {}).then(sendResponse).catch(error => sendResponse({
         jobs: [],
         blocked: false,
         salarySamples: [],

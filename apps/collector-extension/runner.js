@@ -22,6 +22,7 @@
   } = globalThis.BossJobFilterLib;
 
   const REQUIREMENT_REVIEW_SAMPLE_SIZE = 20;
+  const MAX_CONSECUTIVE_UNREAD_PAGES = 3;
   // 双方都有候选时，最多为待核实远程保留 10 次详情读取。
   const REMOTE_DETAIL_QUOTA = 10;
 
@@ -31,7 +32,10 @@
     jobTabId: null,
     config: null,
     lastRun: null,
+    latestDiagnostic: null,
     pageStats: [],
+    searchPageLimit: 0,
+    searchStopReason: null,
     digitMap: normalizeDigitMap({}),
     detailStats: {
       plannedAccepted: 0,
@@ -723,6 +727,8 @@
       generatedAt: new Date().toISOString(),
       config,
       searchUrlTemplate: SEARCH_URL_TEMPLATE,
+      searchPageLimit: state.searchPageLimit,
+      searchStopReason: state.searchStopReason,
       learnedDigitMap: serializeDigitMap(state.digitMap),
       counts: {
         rawCards: rawJobs.length,
@@ -1034,11 +1040,24 @@
     no_results: '站点明确无结果', unready: '页面未就绪或无法确认', read_failed: '读取失败',
     blocked: '等待人工登录或验证'
   };
+  const PAGE_ISSUE_LABELS = {
+    document_loading: '页面仍在加载',
+    main_list_unavailable: '未显示主岗位列表',
+    search_shell_without_results: '搜索栏已显示，但没有主列表或岗位链接',
+    main_list_unrecognized: '页面有岗位链接，但无法确认哪些属于主列表',
+    main_list_ambiguous: '检测到多个主列表，不能安全读取',
+    no_readable_cards: '未读到可用卡片，也没有明确无结果提示',
+    search_context_mismatch: '标签页的关键词、城市或页码与请求不符',
+    visible_page_mismatch: '界面页码与请求不符',
+    page_read_failed: '没有收到可用的页面读取结果'
+  };
+  const unreadSearchPage = ({ status }) => status === 'unready' || status === 'read_failed';
 
   async function collectSearchPages(config) {
     const tasks = buildTasks(config);
     const pagesPerQuery = Number(config.pagesPerQuery || 1);
     const total = tasks.length * pagesPerQuery;
+    state.searchPageLimit = total;
     el('progress').max = total;
     el('summary').textContent = `共 ${tasks.length} 组搜索，最多加载 ${total} 页。`;
     log(`v${VERSION}：启用稳定去重合并、BOSS 私有字体薪资解码、字段来源诊断和详情补采。`);
@@ -1046,6 +1065,7 @@
     const tab = await chrome.tabs.create({ url: 'https://www.zhipin.com/', active: true });
     state.jobTabId = tab.id;
     let completed = 0;
+    let consecutiveUnread = 0;
 
     const seenByScope = new Map();
     for (const task of tasks) {
@@ -1103,7 +1123,8 @@
           salarySamples: jobs.length ? result?.salarySamples || [] : []
         });
 
-        log(`${PAGE_STATUS_LABELS[outcome.status]}：请求第 ${pageNo} 页，界面页码 ${outcome.observedPage ?? '未确认'}；${jobs.length} 条，该词新增 ${outcome.newWithinQuery} 条、该范围新增 ${outcome.newWithinScope} 条。`);
+        const explanation = PAGE_ISSUE_LABELS[outcome.issue];
+        log(`${PAGE_STATUS_LABELS[outcome.status]}${explanation ? `（${explanation}）` : ''}：请求第 ${pageNo} 页，界面页码 ${outcome.observedPage ?? '未确认'}；${jobs.length} 条，该词新增 ${outcome.newWithinQuery} 条、该范围新增 ${outcome.newWithinScope} 条。`);
         if (jobs.length) log(`本页薪资样例：${(result?.salarySamples || []).join(' / ') || '无'}`);
 
         completed += 1;
@@ -1111,6 +1132,12 @@
         el('summary').textContent = `搜索进度 ${completed}/${total}，累计原始 ${state.jobs.length} 条。`;
 
         if (interruption) throw interruption;
+        consecutiveUnread = unreadSearchPage(outcome) ? consecutiveUnread + 1 : 0;
+        if (consecutiveUnread >= MAX_CONSECUTIVE_UNREAD_PAGES && completed < total) {
+          state.searchStopReason = 'consecutive_unread_pages';
+          log(`连续 ${consecutiveUnread} 个搜索页无法读取，停止打开新页面。已尝试 ${completed} 页，计划最多 ${total} 页；这不代表站点没有岗位。`);
+          return;
+        }
         if (outcome.status === 'last_page' || outcome.status === 'no_results') break;
         if (config.smartStop && noNewReads >= 2 && pageNo < pagesPerQuery) {
           log('连续两次成功读到列表但该词没有新增链接，提前停止；这不代表已确认站点末页。');
@@ -1339,7 +1366,11 @@
 
     await collectSearchPages(state.config);
     const uniqueScopedBeforeDetail = dedupe(state.jobs, true);
-    const uniqueScopedJobs = await enrichDetails(uniqueScopedBeforeDetail, state.config);
+    if (state.searchStopReason && state.jobs.length && state.config.detailMode !== 'off') {
+      log('搜索提前停止，本轮不再打开详情页，保留已读取的卡片。');
+    }
+    const uniqueScopedJobs = state.searchStopReason
+      ? uniqueScopedBeforeDetail : await enrichDetails(uniqueScopedBeforeDetail, state.config);
     const classified = uniqueScopedJobs.map(job => classify(job, state.config, 'final'));
     const keptBeforeDedupe = classified.filter(item => item.keep).map(item => normalizeJob({
       ...item.job,
@@ -1358,7 +1389,24 @@
     const statistics = buildStatistics(finalJobs, uniqueScopedJobs);
     const diagnostics = buildDiagnostics(state.jobs, uniqueScopedJobs, classified, finalJobs, state.config, statistics);
     renderDiagnostics(diagnostics);
-    if (!finalJobs.length) logZeroResultHint(diagnostics);
+    const hasUnread = state.pageStats.some(unreadSearchPage);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const diagnosticJson = JSON.stringify(diagnostics, null, 2);
+    const diagnosticFilename = `boss-job-filter-diagnostics-v${VERSION}-${stamp}.json`;
+    state.latestDiagnostic = { filename: diagnosticFilename, json: diagnosticJson };
+    el('diagnostics').disabled = false;
+    if (!state.jobs.length && hasUnread) {
+      const message = '采集失败：没有读到岗位卡片，且存在无法确认的搜索页。只导出诊断，不覆盖上次结果。';
+      el('summary').textContent = message;
+      document.title = '采集失败：未读到岗位列表';
+      log(message);
+      log('请在 BOSS 标签页确认是否显示主岗位列表；需要登录或验证时请手工处理。能看到列表后，先用一个关键词、一页试跑。');
+      await dataDownload(diagnosticFilename, 'application/json', diagnosticJson, false);
+      return;
+    }
+    if (!finalJobs.length && state.jobs.length) logZeroResultHint(diagnostics);
+    const confirmedEmpty = !state.jobs.length && state.pageStats.some(row => row.status === 'no_results');
+    if (confirmedEmpty) log('站点明确显示无结果，本轮没有岗位进入过滤。');
 
     const candidateRecords = classified.map(item => ({
       ...item.job,
@@ -1380,12 +1428,9 @@
     const requirementReviewDataset = buildRequirementReviewDataset(finalJobs, state.config, statistics);
     const csv = toCsv(finalJobs);
     const json = JSON.stringify(report, null, 2);
-    const diagnosticJson = JSON.stringify(diagnostics, null, 2);
     const requirementReviewJson = JSON.stringify(requirementReviewDataset, null, 2);
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const csvFilename = `boss-job-filter-v${VERSION}-${stamp}.csv`;
     const jsonFilename = `boss-job-filter-report-v${VERSION}-${stamp}.json`;
-    const diagnosticFilename = `boss-job-filter-diagnostics-v${VERSION}-${stamp}.json`;
     const requirementReviewFilename = `boss-job-filter-requirement-review-v${VERSION}-${stamp}.json`;
 
     state.lastRun = {
@@ -1411,10 +1456,11 @@
 
     el('csv').disabled = false;
     el('json').disabled = false;
-    el('diagnostics').disabled = false;
     el('requirementReview').disabled = false;
     const reviewGate = requirementReviewDataset.qualityGate;
-    const completion = state.detailStats.stopReason ? '部分完成（详情验证超时）' : '完成';
+    const completion = hasUnread ? '部分完成（搜索覆盖不完整）'
+      : state.detailStats.stopReason ? '部分完成（详情验证超时）'
+        : confirmedEmpty ? '完成（站点明确无结果）' : '完成';
     el('summary').textContent = `${completion}：最终 ${finalJobs.length} 条，完整 JD ${diagnostics.counts.fullJd} 条，Requirement 验收样本 ${reviewGate.selectedCount}/${reviewGate.requiredSampleSize}（${reviewGate.status}）。`;
     log(`Requirement 验收数据：${reviewGate.status}，原始合格 ${reviewGate.eligibleCount} 条，独立合格 ${reviewGate.distinctEligibleCount} 条，近重复排除 ${reviewGate.nearDuplicateCount} 条，已选 ${reviewGate.selectedCount}/${reviewGate.requiredSampleSize}。`);
     log('运行完成，已下载 CSV、完整报告、诊断 JSON 和 Requirement 验收数据集。');
@@ -1428,6 +1474,7 @@
     recordSearchPage,
     buildSearchCoverage,
     collectSearchPages,
+    run,
     remoteQueryFor,
     normalizeJob,
     mergeJobs,
@@ -1460,7 +1507,7 @@
     if (state.lastRun) dataDownload(state.lastRun.jsonFilename, 'application/json', state.lastRun.json, true);
   });
   el('diagnostics').addEventListener('click', () => {
-    if (state.lastRun) dataDownload(state.lastRun.diagnosticFilename, 'application/json', state.lastRun.diagnosticJson, true);
+    if (state.latestDiagnostic) dataDownload(state.latestDiagnostic.filename, 'application/json', state.latestDiagnostic.json, true);
   });
   el('requirementReview').addEventListener('click', () => {
     if (state.lastRun) dataDownload(

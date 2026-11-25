@@ -1,6 +1,7 @@
 const fs = require('fs');
 const vm = require('vm');
 const assert = require('assert');
+const { version } = require('../manifest.json');
 
 const context = {
   console,
@@ -143,7 +144,8 @@ assert.strictEqual(readyDataset.qualityGate.nearDuplicateCount, 0);
 assert.strictEqual(readyDataset.jobs.length, 20);
 assert.ok(readyDataset.jobs.every(job => job.requirementReviewEligible));
 assert.ok(readyDataset.jobs.every(job => job.descriptionQuality === 'full_jd'));
-assert.ok(readyDataset.jobs.every(job => job.sourceVersion === '1.6.0'));
+assert.strictEqual(readyDataset.version, version);
+assert.ok(readyDataset.jobs.every(job => job.sourceVersion === version));
 
 const companyProfileOnlyJob = normalizeJob({
   scope: '武汉',
