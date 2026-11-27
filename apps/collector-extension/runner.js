@@ -774,6 +774,8 @@
       counts: {
         rawCards: rawJobs.length,
         uniqueCardsBeforeFilter: uniqueJobs.length,
+        candidatesWithoutCompany: uniqueJobs.filter(job => !job.company).length,
+        keptWithoutCompany: finalJobs.filter(job => !job.company).length,
         duplicateRawHits: Math.max(0, rawJobs.length - uniqueJobs.length),
         totalMergedHits: uniqueJobs.reduce((sum, job) => sum + Number(job.hitCount || 1), 0),
         maxHitCount: uniqueJobs.reduce((max, job) => Math.max(max, Number(job.hitCount || 1)), 0),
@@ -1060,10 +1062,10 @@
 
   function buildSearchCoverage(pageStats, classified) {
     const scopes = new Map();
-    for (const { scope, scopeType, status, cards, newWithinScope } of pageStats) {
+    for (const { scope, scopeType, status, cards, newWithinScope, skippedAfterUnreadFirstPage = 0 } of pageStats) {
       if (!scopes.has(scope)) scopes.set(scope, {
         scope, scopeType, requestedPages: 0, readPages: 0, cardPages: 0, rawHits: 0,
-        uniqueCards: 0, kept: 0, pageStatuses: {}, rejectedReasons: {}
+        uniqueCards: 0, kept: 0, skippedAfterUnreadFirstPage: 0, pageStatuses: {}, rejectedReasons: {}
       });
       const row = scopes.get(scope);
       row.requestedPages += 1;
@@ -1071,6 +1073,7 @@
       if (cards > 0) row.cardPages += 1;
       row.rawHits += cards;
       row.uniqueCards += newWithinScope;
+      row.skippedAfterUnreadFirstPage += skippedAfterUnreadFirstPage;
       row.pageStatuses[status] = (row.pageStatuses[status] || 0) + 1;
     }
     for (const item of classified) {
@@ -1159,6 +1162,10 @@
         const { jobs, noNewReads, ...outcome } = recordSearchPage(
           result, meta, taskHistory, seenByScope.get(task.scope)
         );
+        // A matching search shell without a readable list is not a confirmed zero.
+        // Skip only this search's follow-up pages so one keyword cannot trip the batch cutoff by itself.
+        const skippedAfterUnreadFirstPage = pageNo === 1 && outcome.status === 'unready'
+          && outcome.issue === 'search_shell_without_results' ? pagesPerQuery - 1 : 0;
         if (jobs.length) mergeDigitMap(result?.digitMap);
         state.jobs.push(...jobs);
         const extraction = jobs.length ? result?.extraction || {} : {};
@@ -1172,6 +1179,7 @@
           query: task.query,
           page: pageNo,
           ...outcome,
+          ...(skippedAfterUnreadFirstPage ? { skippedAfterUnreadFirstPage } : {}),
           puaCards: extraction.puaCards || 0,
           decodedCharacters: extraction.decodedCharacters || 0,
           durationMs: Date.now() - startedAt,
@@ -1198,7 +1206,11 @@
           log('连续两次成功读到列表但该词没有新增链接，提前停止；这不代表已确认站点末页。');
           break;
         }
+        if (skippedAfterUnreadFirstPage) {
+          log(`本组首页未能确认，后续 ${skippedAfterUnreadFirstPage} 页不再尝试；继续下一组。未判定为零岗位。`);
+        }
         await delay(randomDelay(config));
+        if (skippedAfterUnreadFirstPage) break;
       }
     }
   }
@@ -1291,6 +1303,11 @@
       log('没有需要补采详情的岗位。');
       return uniqueJobs;
     }
+    if (state.searchStopReason) {
+      state.detailStats.stopReason = 'search_interrupted';
+      log(`多页连续无法读取，未打开任何详情页；${targets.length} 条已选详情待补采，保留已读取的卡片。`);
+      return uniqueJobs;
+    }
 
     log(`开始详情补采：${targets.length} 条。已通过岗位 ${state.detailStats.plannedAccepted} 条，全国远程候选 ${state.detailStats.plannedRemoteCandidates} 条。活跃度未核实不单独占用额度。`);
     const detailsByUrl = new Map();
@@ -1310,9 +1327,11 @@
           detail = await waitForVerification(meta, 'SCRAPE_DETAIL');
         }
         if (!detail?.collectedAt || detail.error) throw new Error(detail?.error || '未读到岗位详情');
+        if (detail.url && detail.url !== job.url) throw new Error('详情链接与列表岗位不一致');
         detailsByUrl.set(job.url, {
           detailAttempted: true,
           detailSucceeded: true,
+          company: detail.url === job.url ? detail.company || '' : '',
           detailSalary: detail.salary || '',
           description: detail.description || '',
           descriptionSource: detail.descriptionSource || '',
@@ -1358,7 +1377,9 @@
 
     return uniqueJobs.map(job => {
       const detail = detailsByUrl.get(job.url);
-      return detail ? normalizeJob({ ...job, ...detail, recruiterActive: detail.recruiterActive || job.recruiterActive }) : job;
+      return detail ? normalizeJob({
+        ...job, ...detail, company: job.company || detail.company, recruiterActive: detail.recruiterActive || job.recruiterActive
+      }) : job;
     });
   }
 
@@ -1394,6 +1415,7 @@
       const mainReasons = Object.entries(row.rejectedReasons).sort((a, b) => b[1] - a[1]).slice(0, 3)
         .map(([reason, count]) => `${reason} ${count}`).join('；');
       log(`${row.scope}：请求 ${row.requestedPages} 页，已确认 ${row.readPages} 页（${statuses}），其中 ${row.cardPages} 页读到卡片；命中 ${row.rawHits} 次，去重候选 ${row.uniqueCards} 条，保留 ${row.kept} 条（跨范围去重前）。${mainReasons ? `主要排除：${mainReasons}。` : ''}`);
+      if (row.skippedAfterUnreadFirstPage) log(`${row.scope}：因首页无法确认，未尝试该组的 ${row.skippedAfterUnreadFirstPage} 个后续页。`);
     }
     const reasons = Object.entries(diagnostics.rejectedReasons).map(([reason, count]) => `${reason} ${count}`).join('；');
     if (reasons) log(`过滤原因：${reasons}`);
@@ -1424,11 +1446,7 @@
 
     await collectSearchPages(state.config);
     const uniqueScopedBeforeDetail = dedupe(state.jobs, true);
-    if (state.searchStopReason && state.jobs.length && state.config.detailMode !== 'off') {
-      log('搜索提前停止，本轮不再打开详情页，保留已读取的卡片。');
-    }
-    const uniqueScopedJobs = state.searchStopReason
-      ? uniqueScopedBeforeDetail : await enrichDetails(uniqueScopedBeforeDetail, state.config);
+    const uniqueScopedJobs = await enrichDetails(uniqueScopedBeforeDetail, state.config);
     const classified = uniqueScopedJobs.map(job => classify(job, state.config, 'final'));
     const keptBeforeDedupe = classified.filter(item => item.keep).map(item => normalizeJob({
       ...item.job,

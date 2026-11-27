@@ -1,6 +1,6 @@
 # JobLens Agent Integration Note
 
-This directory contains JobLens Collector v1.6.3, derived from the standalone `岗位筛选` Chrome extension.
+This directory contains JobLens Collector v1.6.4, derived from the standalone `岗位筛选` Chrome extension.
 
 ## Boundary
 
@@ -17,7 +17,7 @@ POST http://127.0.0.1:8000/api/v1/job-imports
 The Backend remains the source of truth for import identity and deduplication: repeated syncs create a new import audit batch but existing jobs are updated/skipped instead of duplicated. On success the popup stores only the returned immutable `importId` and exposes **查看本次导入**, which opens the existing JobLens Web audit page at `http://127.0.0.1:3000/imports/{importId}`. Reopening the popup restores the most recent successful import link; a later failed sync does not erase that link. If the local Backend is unavailable or rejects the payload, the extension keeps the existing **完整报告** JSON download as the offline fallback:
 
 ```text
-boss-job-filter-report-v1.6.3-*.json
+boss-job-filter-report-v1.6.4-*.json
 ```
 
 The backend still accepts older supported Collector reports. Since v1.5.0, the collector preserves jobs whose recruiter activity cannot be read and marks them as `recruiterActivityStatus: unknown`. Only jobs whose activity is confirmed to be outside the requested window are filtered.
@@ -31,7 +31,7 @@ See the [Collector contract](../../docs/integration/COLLECTOR-CONTRACT.md) for t
 For Requirement Extraction acceptance, use:
 
 ```text
-boss-job-filter-requirement-review-v1.6.3-*.json
+boss-job-filter-requirement-review-v1.6.4-*.json
 ```
 
 The dataset contains only jobs where:

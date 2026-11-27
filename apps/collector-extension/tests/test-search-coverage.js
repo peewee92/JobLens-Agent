@@ -395,13 +395,51 @@ test('navigation, extension messaging and content errors get distinct diagnostic
 
 const unreadShell = { pageState: 'unready', issue: 'search_shell_without_results', jobs: [] };
 
+test('isolated unread search shell does not stop other searches or the configured detail pass', async () => {
+  const detailCalls = [];
+  const harness = searchHarness((meta, type) => {
+    if (type === 'SCRAPE_DETAIL') {
+      detailCalls.push(meta.url);
+      return {
+        url: meta.url, company: '详情核实公司', collectedAt: '2026-01-01',
+        description: '岗位职责：负责开发和运维。任职要求：熟悉 Python。'.repeat(12),
+        descriptionSource: 'selector:.job-sec-text', descriptionSelectorTrust: 'trusted', descriptionSanitized: true
+      };
+    }
+    if (meta.searchKeyword === 'AI Product Engineer' && meta.scopeType === 'city') return unreadShell;
+    if (meta.searchKeyword === 'FDE' && meta.scopeType === 'city') {
+      return { ...page(meta.page, []), lastPage: true, jobs: [{
+        ...scope, url: url('saved'), title: 'FDE', salary: '20-30K', company: ''
+      }] };
+    }
+    return { pageState: 'no_results', jobs: [] };
+  }, {
+    scopes: { wuhan: true, remote: true }, keywords: ['AI Product Engineer', 'FDE'],
+    detailMode: 'matched', detailLimit: 1, minSalaryK: 14
+  });
+  await harness.run();
+  assert.deepEqual(harness.requested.filter(([query]) => query), [
+    ['AI Product Engineer', 1], ['AI Product Engineer 远程', 1], ['FDE', 1], ['FDE 远程', 1]
+  ]);
+  assert.deepEqual(detailCalls, [url('saved')]);
+  const { diagnostics, report } = harness.saved[0].lastRun;
+  assert.equal(diagnostics.searchStopReason, null);
+  assert.equal(diagnostics.pageStats[0].issue, 'search_shell_without_results');
+  assert.equal(diagnostics.pageStats[0].skippedAfterUnreadFirstPage, 2);
+  assert.equal(diagnostics.searchCoverage[0].skippedAfterUnreadFirstPage, 2);
+  assert.equal(diagnostics.counts.detailSucceeded, 1);
+  assert.equal(report.jobs[0].company, '详情核实公司');
+  assert.equal(report.jobs[0].descriptionQuality, 'full_jd');
+  assert.match(harness.document.title, /部分完成/);
+});
+
 test('114-page empty-shell batch stops after three reads and exports diagnostics only', async () => {
   const harness = searchHarness(() => unreadShell, {
     scopes: { wuhan: true, remote: true }, keywords: Array.from({ length: 19 }, (_, i) => `keyword ${i}`),
     smartStop: false
   });
   await harness.run();
-  assert.equal(harness.requested.length, 3);
+  assert.deepEqual(harness.requested, [['keyword 0', 1], ['keyword 0 远程', 1], ['keyword 1', 1]]);
   assert.equal(harness.saved.length, 0); // Keep any previous successful report in storage.
   assert.equal(harness.downloads.length, 1);
   assert.ok(harness.downloads[0].filename.startsWith(`boss-job-filter-diagnostics-v${version}-`));
@@ -449,12 +487,14 @@ test('confirmed empty page resets consecutive failures; cutoff preserves collect
       return { ...page(1, []), jobs: [{ url: url('saved'), title: '示例岗位', salary: '20-30K' }] };
     }
     if (meta.searchKeyword === 'second') return { pageState: 'no_results', jobs: [] };
-    return unreadShell;
+    return { pageState: 'unready', issue: 'main_list_unrecognized', jobs: [] };
   }, { keywords: ['first', 'second', 'third', 'unused'], detailMode: 'matched' });
   await harness.run();
   assert.deepEqual(harness.requested.map(([key]) => key), ['first', 'first', 'first', 'second', 'third', 'third', 'third']);
   assert.ok(seenTypes.every(type => type === 'SCRAPE_PAGE'));
   assert.equal(harness.saved[0].lastRun.diagnostics.counts.rawCards, 1);
+  assert.equal(harness.saved[0].lastRun.diagnostics.counts.detailStopReason, 'search_interrupted');
+  assert.equal(harness.saved[0].lastRun.diagnostics.counts.detailTargetsUnattempted, 1);
   assert.equal(harness.saved[0].lastRun.report.candidates.length, 1);
   assert.match(harness.document.title, /部分完成/);
 });
@@ -499,7 +539,8 @@ function detailHarness(readDetail) {
   }
   const { enrichDetails, buildStatistics } = local.BossAiRunnerInternals;
   const jobs = ['a', 'b', 'c'].map(id => ({
-    ...scope, url: url(id), title: '后端工程师 ' + id, salary: '20-30K', recruiterActive: '今日活跃'
+    ...scope, url: url(id), title: '后端工程师 ' + id, salary: '20-30K', recruiterActive: '今日活跃',
+    company: id === 'b' ? '卡片公司' : ''
   }));
   return {
     navigated,
@@ -549,6 +590,16 @@ test('detail enrichment carries observed folding into the normalized report', as
   const { output } = await harness.collect();
   assert.ok(output.every(job => job.detailSucceeded && !job.requirementReviewEligible));
   assert.ok(output.every(job => job.descriptionQuality === 'partial_jd'));
+});
+
+test('only a detail for the same URL can fill a blank company, and never overwrite a card company', async () => {
+  const harness = detailHarness(meta => ({
+    url: meta.url === url('c') ? url('unrelated') : meta.url,
+    collectedAt: '2026-01-01', description: '示例正文', company: '详情公司'
+  }));
+  const { output } = await harness.collect();
+  assert.deepEqual(Array.from(output, job => job.company), ['详情公司', '卡片公司', '']);
+  assert.equal(output[2].detailSucceeded, false);
 });
 
 
