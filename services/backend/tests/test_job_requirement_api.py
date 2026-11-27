@@ -359,7 +359,7 @@ def test_collector_v140_ineligible_description_is_blocked_before_model_call(
         ) == 0
 
 
-@pytest.mark.parametrize("collector_version", ["1.6.0", "1.6.1", "1.6.2"])
+@pytest.mark.parametrize("collector_version", ["1.6.0", "1.6.1", "1.6.2", "1.6.3"])
 @pytest.mark.parametrize("quality", [{}, {"descriptionQuality": "partial_jd", "requirementReviewEligible": False}])
 def test_collector_v16x_requires_positive_readiness_before_model_call(api_environment, collector_version, quality) -> None:
     client, factory = api_environment
@@ -377,7 +377,7 @@ def test_collector_v16x_requires_positive_readiness_before_model_call(api_enviro
 
 @pytest.mark.parametrize(
     "collector_version",
-    ["1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.5.0", "1.6.0", "1.6.1", "1.6.2"],
+    ["1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.5.0", "1.6.0", "1.6.1", "1.6.2", "1.6.3"],
 )
 def test_collector_v14x_full_jd_can_run_requirement_extraction(
     api_environment: tuple[TestClient, sessionmaker[Session]],

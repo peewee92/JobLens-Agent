@@ -136,6 +136,59 @@ function element(text = '', options = {}) {
   };
 }
 
+test('reads all 15 title links from the new left-hand layout, never the right panel or hidden cards', () => {
+  const layoutSelector = '.page-jobs-main .job-recommend-result .job-list-container > ul.rec-job-list';
+  const cardSelector = ':scope > .card-area > .job-card-wrap > li.job-card-box';
+  const titleSelector = '.job-info .job-title > a.job-name[href*="/job_detail/"]';
+  const linkSelector = 'a[href*="/job_detail/"]';
+  const makeCard = (n, hidden = false) => {
+    const title = element(`后端工程师 ${n}`, { href: url(n) + '?track=test' });
+    return {
+      title, card: element(`后端工程师 ${n} 20-30K 武汉·洪山区 李先生`, {
+        hidden,
+        one: {
+          '.company-location': element('武汉·洪山区'),
+          '.boss-name': element('李先生'),
+          '.company-name': n === 0 ? element('示例公司') : null,
+          '.job-salary': n === 1 ? element('20-30K', { hidden: true }) : element('20-30K')
+        },
+        many: { [titleSelector]: [title] }
+      })
+    };
+  };
+  const rows = Array.from({ length: 15 }, (_, i) => makeCard(i));
+  const hidden = makeCard('hidden', true);
+  const panel = element('更多岗位', { href: url('detail-panel') });
+  const list = element('', { many: { [cardSelector]: [...rows.map(r => r.card), hidden.card] } });
+  const meta = { ...scope, page: 1 };
+  let shownQuery = 'AI';
+  let rootCopies = [list];
+  context.location = new URL('https://www.zhipin.com/web/geek/jobs?query=AI&city=101200100&page=1');
+  context.getComputedStyle = () => ({ visibility: 'visible' });
+  context.document = {
+    title: '', readyState: 'complete', body: element(),
+    querySelectorAll: key => ({
+      [layoutSelector]: rootCopies,
+      [linkSelector]: [panel, ...rows.map(r => r.title), hidden.title],
+      input: [element('', { value: shownQuery })],
+    })[key] || []
+  };
+  const result = extractList(meta);
+  assert.equal(result.layout, 'rec_job_list');
+  assert.equal(result.observedPage, null);
+  assert.deepEqual(Array.from(result.jobs, job => job.url), rows.map((_, i) => url(i)));
+  assert.deepEqual(Array.from(result.jobs, job => [job.salary, job.area, job.company]),
+    rows.map((_, i) => [i === 1 ? '' : '20-30K', '武汉·洪山区', i === 0 ? '示例公司' : '']));
+  const unchecked = classify(result.jobs[1], { minSalaryK: 14 });
+  assert.equal(unchecked.job.salaryMinK, null);
+  assert.equal(unchecked.reason, '薪资无法解析');
+  shownQuery = '另一个搜索';
+  assert.equal(extractList(meta).issue, 'visible_query_mismatch');
+  shownQuery = 'AI';
+  rootCopies = [list, element()];
+  assert.equal(extractList(meta).issue, 'main_list_ambiguous');
+});
+
 test('content reads the existing main list only and distinguishes explicit empty and unread pages', () => {
   const anchorSelector = 'a[href*="/job_detail/"]';
   const card = element('后端工程师 20-30K', { one: { '.job-name': element('后端工程师'), '.company-name': element('示例公司') } });
@@ -243,7 +296,7 @@ test('waits for delayed main cards without scrolling an unread or verification p
   }
 });
 
-function searchHarness(readPage, config = {}) {
+function searchHarness(readPage, config = {}, navigationIssue = '') {
   const local = vm.createContext({ URL, URLSearchParams, Blob, __BOSS_JOB_FILTER_TEST__: true });
   const elements = new Map();
   const requested = [];
@@ -254,7 +307,9 @@ function searchHarness(readPage, config = {}) {
     scopes: { wuhan: true }, keywords: ['first', 'second'], pagesPerQuery: 3,
     detailMode: 'off', smartStop: true, ...config
   };
-  local.setTimeout = (callback, ms) => { if (ms !== 70_000 && ms !== 30_000) queueMicrotask(callback); };
+  local.setTimeout = (callback, ms) => {
+    if (ms !== 30_000 && (ms !== 70_000 || navigationIssue === 'navigation_timeout')) queueMicrotask(callback);
+  };
   local.clearTimeout = () => {};
   local.document = { getElementById(id) {
     if (!elements.has(id)) elements.set(id, { textContent: '' });
@@ -270,7 +325,8 @@ function searchHarness(readPage, config = {}) {
       if (url) {
         const params = new URL(url).searchParams;
         requested.push([params.get('query'), Number(params.get('page'))]);
-        for (const listener of listeners) listener(id, { status: 'complete' });
+        if (navigationIssue === 'navigation_failed') throw new Error('test navigation failed');
+        if (!navigationIssue) for (const listener of listeners) listener(id, { status: 'complete' });
       }
     },
     async sendMessage(_id, { type, meta }) { return readPage(meta, type); }
@@ -304,6 +360,37 @@ test('batch loop reaches page 3 on overlap or unread page and stops on a confirm
   assert.match(log, /链接集合与上一页相同/);
   assert.match(log, /页面未就绪或无法确认/);
   assert.match(log, /站点标记末页/);
+});
+
+test('new layout keeps the original candidates when later pages cannot be confirmed', async () => {
+  const harness = searchHarness(() => page(null, ['a'], { layout: 'rec_job_list' }), { keywords: ['first'] });
+  await harness.run();
+  const exportOf = kind => JSON.parse(harness.downloads.find(file => file.filename.includes(`-${kind}-`)).data);
+  const diagnostic = exportOf('diagnostics');
+  assert.deepEqual(diagnostic.pageStats.map(r => [r.layout, r.issue, r.newWithinQuery]), [
+    ['rec_job_list', '', 1], ['rec_job_list', 'pagination_unverified', 0], ['rec_job_list', 'pagination_unverified', 0]
+  ]);
+  assert.equal(exportOf('report').candidates.length, 1);
+  assert.match(harness.document.title, /部分完成（搜索覆盖不完整）/);
+});
+
+test('navigation, extension messaging and content errors get distinct diagnostic codes', async () => {
+  for (const expected of ['navigation_timeout', 'navigation_failed', 'message_failed', 'content_read_failed']) {
+    const navigationIssue = expected.startsWith('navigation_') ? expected : '';
+    let sent = 0;
+    const harness = searchHarness(() => {
+      sent += 1;
+      if (expected === 'message_failed') throw new Error('test message failed');
+      return { error: true, issue: 'content_read_failed' };
+    }, { keywords: ['first'], pagesPerQuery: 1 }, navigationIssue);
+    await harness.run();
+    assert.equal(harness.downloads.length, 1);
+    assert.equal(harness.saved.length, 0);
+    const [row] = JSON.parse(harness.downloads[0].data).pageStats;
+    assert.equal(row.status, 'read_failed');
+    assert.equal(row.issue, expected);
+    assert.equal(sent, navigationIssue ? 0 : expected === 'message_failed' ? 8 : 1);
+  }
 });
 
 const unreadShell = { pageState: 'unready', issue: 'search_shell_without_results', jobs: [] };

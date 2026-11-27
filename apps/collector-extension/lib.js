@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '1.6.2';
+  const VERSION = '1.6.3';
   const MAX_CAPTURED_DESCRIPTION_CHARS = 30_000;
 
   function currentBossJobUrl(value) {

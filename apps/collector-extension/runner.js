@@ -194,7 +194,7 @@
   }
 
   function normalizeJob(raw = {}) {
-    const salaryText = raw.salary || raw.detailSalary || raw.rawText || '';
+    const salaryText = raw.salary || raw.detailSalary || (raw.salarySource === 'rec_job_list_unavailable' ? '' : raw.rawText) || '';
     const salary = parseSalary(salaryText, state.digitMap);
     const remote = detectRemote(raw);
     const relevance = scoreRelevance(raw);
@@ -264,7 +264,8 @@
       searchKeywords: searchMeta.searchKeywords,
       title: limitText(raw.title, 300),
       salary: limitText(raw.salary || raw.detailSalary || salary.decodedRaw, 120),
-      salarySource: limitText(raw.salarySource || (salary.hadPua ? 'puaDecoded' : 'text'), 120),
+      salarySource: limitText(raw.salarySource === 'rec_job_list_unavailable' && raw.detailSalary
+        ? 'detail_salary' : raw.salarySource || (salary.hadPua ? 'puaDecoded' : 'text'), 120),
       salaryMinK: salary.minK,
       salaryMaxK: salary.maxK,
       salaryType: salary.type,
@@ -453,7 +454,7 @@
 
   function classify(jobRaw, config, phase = 'final') {
     const job = normalizeJob(jobRaw);
-    const salary = parseSalary(job.salary || job.rawText, state.digitMap);
+    const salary = parseSalary(job.salary, state.digitMap);
     const remote = detectRemote(job);
     const flags = job.employmentFlags || employmentFlags(job);
     const recruiterActivityMaxDays = Math.max(0, Number(config.recruiterActivityMaxDays || 0));
@@ -939,7 +940,7 @@
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         chrome.tabs.onUpdated.removeListener(listener);
-        reject(new Error('页面加载超时'));
+        reject(Object.assign(new Error('页面加载超时'), { code: 'navigation_timeout' }));
       }, 70_000);
       const listener = (updatedId, changeInfo) => {
         if (updatedId === tabId && changeInfo.status === 'complete') {
@@ -1010,6 +1011,7 @@
     const observedPage = result?.observedPage ?? null;
     const row = {
       status: 'unready', issue: result?.issue || 'no_readable_cards', observedPage,
+      layout: ['job_list_box', 'rec_job_list'].includes(result?.layout) ? result.layout : null,
       jobs: [], cards: 0, newWithinQuery: 0, newWithinScope: 0, newJobUrlsWithinQuery: [],
       sameAsPreviousPage: false, noNewReads: 0
     };
@@ -1018,7 +1020,8 @@
       row.issue = '';
     } else if (result?.error) {
       row.status = 'read_failed';
-      row.issue = 'page_read_failed';
+      row.issue = ['navigation_timeout', 'navigation_failed', 'message_failed', 'content_read_failed']
+        .includes(result.issue) ? result.issue : 'page_read_failed';
     } else if (observedPage !== null && observedPage !== meta.page) {
       row.issue = 'visible_page_mismatch';
     } else if (result?.pageState === 'no_results') {
@@ -1042,7 +1045,8 @@
         row.sameAsPreviousPage = history.previous?.size === urls.size
           && [...urls].every(url => history.previous.has(url));
         row.status = result.lastPage ? 'last_page' : row.sameAsPreviousPage ? 'repeated' : 'read';
-        row.issue = '';
+        row.issue = row.layout === 'rec_job_list' && meta.page > 1 && observedPage === null && row.newWithinQuery === 0
+          ? 'pagination_unverified' : '';
         history.previous = urls;
         history.noNewReads = row.newWithinQuery === 0 ? history.noNewReads + 1 : 0;
         row.noNewReads = history.noNewReads;
@@ -1091,8 +1095,14 @@
     main_list_ambiguous: '检测到多个主列表，不能安全读取',
     no_readable_cards: '未读到可用卡片，也没有明确无结果提示',
     search_context_mismatch: '标签页的关键词、城市或页码与请求不符',
+    visible_query_mismatch: '可见搜索词与请求不符或尚未显示',
     visible_page_mismatch: '界面页码与请求不符',
-    page_read_failed: '没有收到可用的页面读取结果'
+    page_read_failed: '没有收到可用的页面读取结果',
+    navigation_timeout: '搜索页导航超时',
+    navigation_failed: '无法打开搜索页',
+    message_failed: '无法与搜索页中的扩展脚本通信',
+    content_read_failed: '扩展读取搜索页时出错',
+    pagination_unverified: '未读到新链接，不能确认翻页'
   };
   const unreadSearchPage = ({ status }) => status === 'unready' || status === 'read_failed';
 
@@ -1134,15 +1144,17 @@
         const startedAt = Date.now();
         let result;
         let interruption;
+        let failureStage = 'navigation_failed';
         try {
           await waitForTabComplete(state.jobTabId, url);
           await delay(1_300);
           if (state.aborted) throw new Error('用户已停止任务');
+          failureStage = 'message_failed';
           result = await sendToJobTab({ type: 'SCRAPE_PAGE', meta, digitMap: state.digitMap });
           if (result?.blocked) result = await waitForVerification(meta, 'SCRAPE_PAGE');
         } catch (error) {
           if (state.aborted || result?.blocked) interruption = error;
-          else result = { error: true };
+          else result = { error: true, issue: error?.code === 'navigation_timeout' ? error.code : failureStage };
         }
         const { jobs, noNewReads, ...outcome } = recordSearchPage(
           result, meta, taskHistory, seenByScope.get(task.scope)
@@ -1167,7 +1179,7 @@
         });
 
         const explanation = PAGE_ISSUE_LABELS[outcome.issue];
-        log(`${PAGE_STATUS_LABELS[outcome.status]}${explanation ? `（${explanation}）` : ''}：请求第 ${pageNo} 页，界面页码 ${outcome.observedPage ?? '未确认'}；${jobs.length} 条，该词新增 ${outcome.newWithinQuery} 条、该范围新增 ${outcome.newWithinScope} 条。`);
+        log(`${PAGE_STATUS_LABELS[outcome.status]}${explanation ? `（${explanation}）` : ''}：请求第 ${pageNo} 页，界面页码 ${outcome.observedPage ?? '未确认'}，版式 ${outcome.layout ?? '未识别'}；${jobs.length} 条，该词新增 ${outcome.newWithinQuery} 条、该范围新增 ${outcome.newWithinScope} 条。`);
         if (jobs.length) log(`本页薪资样例：${(result?.salarySamples || []).join(' / ') || '无'}`);
 
         completed += 1;
@@ -1436,6 +1448,7 @@
     const diagnostics = buildDiagnostics(state.jobs, uniqueScopedJobs, classified, finalJobs, state.config, statistics);
     renderDiagnostics(diagnostics);
     const hasUnread = state.pageStats.some(unreadSearchPage);
+    const paginationUnverified = state.pageStats.some(row => row.issue === 'pagination_unverified');
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const diagnosticJson = JSON.stringify(diagnostics, null, 2);
     const diagnosticFilename = `boss-job-filter-diagnostics-v${VERSION}-${stamp}.json`;
@@ -1504,7 +1517,7 @@
     el('json').disabled = false;
     el('requirementReview').disabled = false;
     const reviewGate = requirementReviewDataset.qualityGate;
-    const completion = hasUnread ? '部分完成（搜索覆盖不完整）'
+    const completion = hasUnread || paginationUnverified ? '部分完成（搜索覆盖不完整）'
       : state.detailStats.stopReason ? '部分完成（详情验证超时）'
         : confirmedEmpty ? '完成（站点明确无结果）' : '完成';
     el('summary').textContent = `${completion}：最终 ${finalJobs.length} 条，完整 JD ${diagnostics.counts.fullJd} 条，Requirement 验收样本 ${reviewGate.selectedCount}/${reviewGate.requiredSampleSize}（${reviewGate.status}）。`;

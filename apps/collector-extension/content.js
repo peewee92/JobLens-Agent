@@ -146,6 +146,9 @@
 
   const RECOMMENDATIONS = '.recommend-job, .job-recommend, .similar-job, aside';
   const JOB_LINK_SELECTOR = 'a[href*="/job_detail/"]';
+  const NEW_LIST_SELECTOR = '.page-jobs-main .job-recommend-result .job-list-container > ul.rec-job-list';
+  const NEW_CARD_SELECTOR = ':scope > .card-area > .job-card-wrap > li.job-card-box';
+  const NEW_TITLE_SELECTOR = '.job-info .job-title > a.job-name[href*="/job_detail/"]';
   const VERIFICATION_TEXT = /安全验证|请完成验证|滑动验证|访问过于频繁|异常访问|系统检测到异常/;
   const visible = node => node.getClientRects().length > 0
     && !node.closest('[hidden], [aria-hidden="true"]')
@@ -199,22 +202,28 @@
   }
 
   function extractList(meta = {}, initialDigitMap = {}) {
-    const pageFailure = (pageState, issue = '') => ({ jobs: [], pageState, issue, blocked: pageState === 'blocked' });
+    let layout = null;
+    const pageFailure = (pageState, issue = '') => ({ jobs: [], pageState, issue, layout, blocked: pageState === 'blocked' });
     if (hasBlockingOverlay()) return pageFailure('blocked');
     if (!searchContextMatches(meta)) return pageFailure('unready', 'search_context_mismatch');
 
     if (document.readyState === 'loading') return pageFailure('unready', 'document_loading');
     const outsideRecommendations = node => !node.closest(RECOMMENDATIONS);
-    const lists = allVisible(document, '.job-list-box').filter(outsideRecommendations);
+    const legacyLists = allVisible(document, '.job-list-box').filter(outsideRecommendations);
+    const newLists = allVisible(document, NEW_LIST_SELECTOR).filter(outsideRecommendations);
+    const lists = [...new Set([...legacyLists, ...newLists])];
     if (lists.length > 1) return pageFailure('unready', 'main_list_ambiguous');
+    const hasSearchInput = allVisible(document, 'input').some(node => clean(node.value) === clean(meta.searchQuery));
     if (!lists.length) {
       const hasJobLinks = allVisible(document, JOB_LINK_SELECTOR).some(node =>
         outsideRecommendations(node) && currentBossJobUrl(node.href));
       if (hasJobLinks) return pageFailure('unready', 'main_list_unrecognized');
-      const hasSearchInput = allVisible(document, 'input').some(node => node.value === meta.searchQuery);
       return pageFailure('unready', hasSearchInput ? 'search_shell_without_results' : 'main_list_unavailable');
     }
     const list = lists[0];
+    const newLayout = newLists.includes(list);
+    layout = newLayout ? 'rec_job_list' : 'job_list_box';
+    if (newLayout && !hasSearchInput) return pageFailure('unready', 'visible_query_mismatch');
     // Observe standard semantics when supplied. Do not infer the active page
     // from the URL or guess site-specific controls.
     const activePages = allVisible(list.closest('main') || list.parentElement || list, 'nav [aria-current="page"]').filter(node => !node.closest(RECOMMENDATIONS));
@@ -248,10 +257,19 @@
       ]
     };
 
-    const anchors = allVisible(list, JOB_LINK_SELECTOR).filter(anchor =>
-      !anchor.closest(RECOMMENDATIONS) && currentBossJobUrl(anchor.href));
+    const usableLink = anchor => outsideRecommendations(anchor) && currentBossJobUrl(anchor.href);
+    const anchors = newLayout ? [] : allVisible(list, JOB_LINK_SELECTOR).filter(usableLink);
     const cardFor = new Map(anchors.map(anchor => [anchor, getCardForAnchor(anchor)]).filter(([, card]) =>
       card && card !== list && list.contains(card)));
+    if (newLayout) {
+      // In the split UI, the right-hand detail and its "more jobs" link are siblings, not cards.
+      for (const card of allVisible(list, NEW_CARD_SELECTOR).filter(outsideRecommendations)) {
+        const titles = allVisible(card, NEW_TITLE_SELECTOR).filter(usableLink);
+        if (titles.length !== 1 || !visibleText(titles[0])) continue;
+        anchors.push(titles[0]);
+        cardFor.set(titles[0], card);
+      }
+    }
     const cards = [...new Set(cardFor.values())];
     const digitMap = learnPageDigitMap(cards, initialDigitMap);
     const seen = new Set();
@@ -265,21 +283,36 @@
       const card = cardFor.get(anchor);
       if (!card) continue;
 
-      const originalRawText = clean(card.innerText || card.textContent);
+      const originalRawText = newLayout ? visibleText(card) : clean(card.innerText || card.textContent);
       const decoded = decodeBossText(originalRawText, digitMap);
       const rawText = decoded.text;
       if (!rawText) continue;
       if (decoded.hadPua) puaCards += 1;
       decodedCharacters += decoded.decodedCount;
 
-      let title = pickText(card, selectors.title, digitMap) || getElementText(anchor, digitMap);
-      let area = pickText(card, selectors.area, digitMap);
-      const company = pickText(card, selectors.company, digitMap);
-      const tags = collectText(card, selectors.tags, digitMap);
-      const salaryResult = findSalaryWithSource({ title, rawText, card, digitMap });
+      const visibleField = key => {
+        const node = card.querySelector(key);
+        return node && visible(node) && outsideRecommendations(node) ? decodeBossText(visibleText(node), digitMap).text : '';
+      };
+      let title = newLayout ? decodeBossText(visibleText(anchor), digitMap).text
+        : pickText(card, selectors.title, digitMap) || getElementText(anchor, digitMap);
+      let area = newLayout ? visibleField('.company-location') || visibleField('.job-location')
+        : pickText(card, selectors.area, digitMap);
+      const company = newLayout ? visibleField('.company-name') || visibleField('a[href*="/gongsi/"]')
+        : pickText(card, selectors.company, digitMap);
+      const tags = newLayout ? allVisible(card, '.tag-list li').filter(outsideRecommendations).map(visibleText).join(' | ')
+        : collectText(card, selectors.tags, digitMap);
+      const salaryText = newLayout ? visibleField('.job-salary') : '';
+      const salary = salaryText && !decodeBossText(salaryText, digitMap).unknownPua.length
+        ? findSalaryInText(salaryText, digitMap) : '';
+      const salaryResult = newLayout ? {
+        salary: salary || '',
+        salarySource: salary ? 'selector:.job-salary' : 'rec_job_list_unavailable',
+        salaryCandidates: salary ? [{ source: 'selector:.job-salary', salary }] : []
+      } : findSalaryWithSource({ title, rawText, card, digitMap });
 
-      if (!area || area.length > 100) area = findAreaInText(rawText, digitMap, meta);
-      if (!title || title.length > 140) {
+      if (!newLayout && (!area || area.length > 100)) area = findAreaInText(rawText, digitMap, meta);
+      if (!newLayout && (!title || title.length > 140)) {
         const chunks = rawText.split(/\s{2,}|\n/).map(clean).filter(Boolean);
         title = chunks.find(chunk => (
           chunk.length <= 90
@@ -328,6 +361,7 @@
       jobs: blocked ? [] : jobs,
       digitMap,
       blocked,
+      layout,
       pageState: blocked ? 'blocked' : jobs.length ? 'read' : explicitEmpty ? 'no_results' : 'unready',
       issue: !jobs.length && !explicitEmpty && !blocked ? 'no_readable_cards' : '',
       observedPage,
@@ -351,7 +385,7 @@
       await new Promise(resolve => setTimeout(resolve, 500));
       result = extractList(meta, digitMap);
     }
-    if (result.pageState !== 'read') return result;
+    if (result.pageState !== 'read' || result.layout === 'rec_job_list') return result;
     await autoScroll(() => searchContextMatches(meta) && !hasBlockingOverlay());
     return extractList(meta, result.digitMap);
   }
@@ -491,12 +525,12 @@
     }
 
     if (message?.type === 'SCRAPE_PAGE') {
-      scrapeSearchPage(message.meta || {}, message.digitMap || {}).then(sendResponse).catch(error => sendResponse({
+      scrapeSearchPage(message.meta || {}, message.digitMap || {}).then(sendResponse).catch(() => sendResponse({
         jobs: [],
         blocked: false,
         salarySamples: [],
-        error: String(error),
-        stack: error?.stack || ''
+        error: true,
+        issue: 'content_read_failed'
       }));
       return true;
     }
