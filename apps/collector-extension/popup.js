@@ -21,6 +21,7 @@ const DEFAULT_KEYWORDS = [
   'RAG 开发工程师',
   'AI 研发工程师'
 ];
+const EXPLORATION_KEYWORDS = ['AI 应用工程师', '大模型工程师', 'AI Agent 开发', 'AI 技术方案工程师'];
 
 const CITY_DATA = globalThis.BossCityData;
 const el = id => document.getElementById(id);
@@ -298,6 +299,7 @@ async function loadState() {
   const config = lastConfig || {};
   recentCityCodes = Array.isArray(storedRecent) ? storedRecent.filter(code => CITY_DATA.byCode[code]) : [];
   el('keywords').value = (config.keywords || DEFAULT_KEYWORDS).join('\n');
+  el('appendExplorationKeywords').disabled = false;
   setSelectedCities(migratedCities(config));
   el('remote').checked = config.scopes?.remote ?? true;
   el('minSalaryK').value = config.minSalaryK ?? 14;
@@ -342,7 +344,23 @@ el('clearCitySearch').addEventListener('click', () => {
   renderCityList();
   el('citySearch').focus();
 });
-el('keywords').addEventListener('input', updateTaskEstimate);
+el('keywords').addEventListener('input', () => {
+  el('keywordAppendStatus').textContent = '';
+  updateTaskEstimate();
+});
+el('appendExplorationKeywords').addEventListener('click', () => {
+  const field = el('keywords');
+  const key = value => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const existing = new Set(field.value.split('\n').map(key));
+  const additions = EXPLORATION_KEYWORDS.filter(word => !existing.has(key(word)));
+  if (additions.length) {
+    const separator = field.value && !field.value.endsWith('\n') ? '\n' : '';
+    field.value += separator + additions.join('\n');
+    updateTaskEstimate();
+  }
+  el('keywordAppendStatus').textContent = additions.length
+    ? `已追加 ${additions.length} 个词，开始搜索时才保存。` : '探索词已全部在列表中。';
+});
 el('pagesPerQuery').addEventListener('input', updateTaskEstimate);
 el('remote').addEventListener('change', updateTaskEstimate);
 for (const id of [

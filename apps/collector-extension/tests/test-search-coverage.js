@@ -69,7 +69,7 @@ test('coverage separates requested and read pages from deduped candidates and sc
     { ...remote, status: 'blocked', cards: 0, newWithinScope: 0 },
     { ...remote, status: 'last_page', cards: 1, newWithinScope: 1 }
   ];
-  const coverage = buildSearchCoverage(pages, [
+  const { searchCoverage: coverage } = buildSearchCoverage(pages, [
     { job: { ...scope, url: url('a') }, keep: true },
     { job: { ...scope, url: url('b') }, keep: false, reason: '薪资低于阈值' },
     { job: { ...remote, url: url('a') }, keep: true }
@@ -78,6 +78,33 @@ test('coverage separates requested and read pages from deduped candidates and sc
     row.scope, row.requestedPages, row.readPages, row.cardPages, row.rawHits, row.uniqueCards, row.kept
   ]), [['武汉', 3, 2, 1, 3, 3, 1], ['全国远程', 2, 1, 1, 1, 1, 1]]);
   assert.equal(coverage[0].rejectedReasons['薪资低于阈值'], 1);
+});
+
+test('follow-up links exclude all homepages, while missing page numbers and failed reads remain separate', () => {
+  const remote = { scope: '全国远程', scopeType: 'remote' };
+  const row = (where, page, status, observedPage, ids = []) => ({
+    ...where, page, status, observedPage,
+    cards: ['read', 'repeated'].includes(status) ? Math.max(ids.length, 1) : 0,
+    newWithinScope: 0, newWithinQuery: ids.length, newJobUrlsWithinQuery: ids.map(url)
+  });
+  const { searchCoverage, searchNewLinksAfterFirstPage } = buildSearchCoverage([
+    row(scope, 1, 'read', 1, ['home']),
+    row(scope, 2, 'read', null, ['city-new', 'shared-new', 'home-later', 'home-remote']),
+    row(scope, 2, 'repeated', null),
+    row(scope, 2, 'read_failed', null, ['ignore']),
+    row(scope, 3, 'unready', null),
+    row(scope, 3, 'no_results', null),
+    row(scope, 1, 'read', 1, ['home-later']),
+    row(remote, 1, 'read', 1, ['home-remote']),
+    row(remote, 2, 'read', 2, ['shared-new'])
+  ], []);
+  assert.deepEqual(JSON.parse(JSON.stringify(searchCoverage[0].followup)), {
+    requestedPages: 5, pagesWithNewLinks: 1, pagesWithoutNewLinks: 1, pagesWithUnverifiedNumber: 2,
+    unreadPages: 2, explicitEmptyPages: 1, newLinksAfterFirstPage: 3
+  });
+  assert.equal(searchCoverage[1].followup.newLinksAfterFirstPage, 1);
+  assert.equal(searchCoverage[1].followup.pagesWithUnverifiedNumber, 0);
+  assert.equal(searchNewLinksAfterFirstPage, 2);
 });
 
 test('evidence coverage separates remote inspection outcomes and incomparable salary from below-threshold salary', () => {
@@ -372,6 +399,21 @@ test('new layout keeps the original candidates when later pages cannot be confir
   ]);
   assert.equal(exportOf('report').candidates.length, 1);
   assert.match(harness.document.title, /部分完成（搜索覆盖不完整）/);
+});
+
+test('new URLs are kept and reported without claiming an unverified page number', async () => {
+  const harness = searchHarness(meta => page(null, [`new-${meta.page}`], { layout: 'rec_job_list' }), {
+    keywords: ['first'], pagesPerQuery: 2
+  });
+  await harness.run();
+  const { diagnostics, report } = harness.saved[0].lastRun;
+  const { followup } = diagnostics.searchCoverage[0];
+  assert.equal(followup.pagesWithNewLinks, 1);
+  assert.equal(followup.pagesWithUnverifiedNumber, 1);
+  assert.equal(followup.newLinksAfterFirstPage, 1);
+  assert.equal(report.candidates.length, 2);
+  assert.ok(!('searchCoverage' in report));
+  assert.match(harness.document.title, /完成（有后续页码未核实）/);
 });
 
 test('navigation, extension messaging and content errors get distinct diagnostic codes', async () => {

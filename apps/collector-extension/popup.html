@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>岗位筛选 v1.6.5</title>
+  <title>岗位筛选 v1.6.6</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
   <main>
     <header class="app-header">
       <div>
-        <h1>岗位筛选 <small>v1.6.5</small></h1>
+        <h1>岗位筛选 <small>v1.6.6</small></h1>
         <p>适用于 BOSS 直聘的通用岗位搜索与筛选工具。</p>
       </div>
     </header>
@@ -94,6 +94,8 @@
       <label for="keywords" class="section-title">你想找什么岗位 <span class="help-icon" tabindex="0" data-tooltip="每行一个关键词，插件会分别去 BOSS 搜索。关键词越贴近真实岗位名称，结果通常越准。">?</span></label>
       <p class="field-help">每行一个关键词，例如“视觉设计”“餐饮设计”“UI设计”。关键词太少、每个关键词只搜 1 页，都会让结果明显变少。</p>
       <textarea id="keywords" rows="9"></textarea>
+      <button id="appendExplorationKeywords" type="button" class="text-button" disabled>追加 4 个探索词</button>
+      <small id="keywordAppendStatus" role="status"></small>
     </section>
 
     <section class="section settings-section">

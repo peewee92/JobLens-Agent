@@ -378,7 +378,7 @@ def test_collector_review_dataset_contract_supports_current_and_historical_expor
     assert {tuple(error.absolute_path) for error in validator.iter_errors(dataset)} == {("jobs", 0, "company")}
 
 
-@pytest.mark.parametrize("collector_version", ["1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.5"])
+@pytest.mark.parametrize("collector_version", ["1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.5", "1.6.6"])
 @pytest.mark.parametrize("quality", [{}, {"descriptionQuality": "partial_jd", "requirementReviewEligible": False}])
 def test_collector_v16x_requires_positive_readiness_before_model_call(api_environment, collector_version, quality) -> None:
     client, factory = api_environment
@@ -396,7 +396,7 @@ def test_collector_v16x_requires_positive_readiness_before_model_call(api_enviro
 
 @pytest.mark.parametrize(
     "collector_version",
-    ["1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.5.0", "1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.5"],
+    ["1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.5.0", "1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.5", "1.6.6"],
 )
 def test_collector_v14x_full_jd_can_run_requirement_extraction(
     api_environment: tuple[TestClient, sessionmaker[Session]],

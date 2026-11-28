@@ -818,7 +818,7 @@
       rejectedReasons,
       samplesByReason,
       pageStats: state.pageStats,
-      searchCoverage: buildSearchCoverage(state.pageStats, classified),
+      ...buildSearchCoverage(state.pageStats, classified),
       evidenceCoverage: buildEvidenceCoverage(classified, finalJobs, config),
       statistics
     };
@@ -1065,10 +1065,19 @@
 
   function buildSearchCoverage(pageStats, classified) {
     const scopes = new Map();
-    for (const { scope, scopeType, status, cards, newWithinScope, skippedAfterUnreadFirstPage = 0 } of pageStats) {
+    const allFirstLinks = new Set();
+    const allFollowupLinks = new Set();
+    const countOutside = (followup, first) => [...followup].filter(url => !first.has(url)).length;
+    for (const {
+      scope, scopeType, page, status, observedPage, cards, newWithinScope, newWithinQuery,
+      newJobUrlsWithinQuery = [], skippedAfterUnreadFirstPage = 0
+    } of pageStats) {
       if (!scopes.has(scope)) scopes.set(scope, {
         scope, scopeType, requestedPages: 0, readPages: 0, cardPages: 0, rawHits: 0,
-        uniqueCards: 0, kept: 0, skippedAfterUnreadFirstPage: 0, pageStatuses: {}, rejectedReasons: {}
+        uniqueCards: 0, kept: 0, skippedAfterUnreadFirstPage: 0, pageStatuses: {}, rejectedReasons: {},
+        firstLinks: new Set(), followupLinks: new Set(),
+        followup: { requestedPages: 0, pagesWithNewLinks: 0, pagesWithoutNewLinks: 0,
+          pagesWithUnverifiedNumber: 0, unreadPages: 0, explicitEmptyPages: 0 }
       });
       const row = scopes.get(scope);
       row.requestedPages += 1;
@@ -1078,6 +1087,27 @@
       row.uniqueCards += newWithinScope;
       row.skippedAfterUnreadFirstPage += skippedAfterUnreadFirstPage;
       row.pageStatuses[status] = (row.pageStatuses[status] || 0) + 1;
+      const followup = page > 1;
+      if (followup) {
+        row.followup.requestedPages += 1;
+        if (status === 'no_results') row.followup.explicitEmptyPages += 1;
+        else if (unreadSearchPage({ status }) || status === 'blocked') row.followup.unreadPages += 1;
+        else if (cards > 0) {
+          if (newWithinQuery > 0) row.followup.pagesWithNewLinks += 1;
+          else row.followup.pagesWithoutNewLinks += 1;
+          if (observedPage == null) row.followup.pagesWithUnverifiedNumber += 1;
+        }
+      }
+      if (page >= 1 && cards > 0 && ['read', 'repeated', 'last_page'].includes(status)) {
+        const scopedLinks = followup ? row.followupLinks : row.firstLinks;
+        const allLinks = followup ? allFollowupLinks : allFirstLinks;
+        for (const link of newJobUrlsWithinQuery) {
+          const url = currentBossJobUrl(link);
+          if (!url) continue;
+          scopedLinks.add(url);
+          allLinks.add(url);
+        }
+      }
     }
     for (const item of classified) {
       const row = scopes.get(item.job.scope);
@@ -1085,7 +1115,12 @@
       if (item.keep) row.kept += 1;
       else row.rejectedReasons[item.reason] = (row.rejectedReasons[item.reason] || 0) + 1;
     }
-    return [...scopes.values()];
+    return {
+      searchCoverage: Array.from(scopes.values(), ({ firstLinks, followupLinks, followup, ...row }) => ({
+        ...row, followup: { ...followup, newLinksAfterFirstPage: countOutside(followupLinks, firstLinks) }
+      })),
+      searchNewLinksAfterFirstPage: countOutside(allFollowupLinks, allFirstLinks)
+    };
   }
 
   const PAGE_STATUS_LABELS = {
@@ -1417,8 +1452,13 @@
         .map(([status, count]) => `${PAGE_STATUS_LABELS[status]} ${count}`).join('；');
       const mainReasons = Object.entries(row.rejectedReasons).sort((a, b) => b[1] - a[1]).slice(0, 3)
         .map(([reason, count]) => `${reason} ${count}`).join('；');
-      log(`${row.scope}：请求 ${row.requestedPages} 页，已确认 ${row.readPages} 页（${statuses}），其中 ${row.cardPages} 页读到卡片；命中 ${row.rawHits} 次，去重候选 ${row.uniqueCards} 条，保留 ${row.kept} 条（跨范围去重前）。${mainReasons ? `主要排除：${mainReasons}。` : ''}`);
+      log(`${row.scope}：请求 ${row.requestedPages} 页，已读取 ${row.readPages} 页（${statuses}），其中 ${row.cardPages} 页读到卡片；命中 ${row.rawHits} 次，去重候选 ${row.uniqueCards} 条，保留 ${row.kept} 条（跨范围去重前）。${mainReasons ? `主要排除：${mainReasons}。` : ''}`);
+      const f = row.followup;
+      if (f.requestedPages) log(`${row.scope}后续页：请求 ${f.requestedPages} 页；读到卡片且该词有新增 ${f.pagesWithNewLinks} 页、无新增 ${f.pagesWithoutNewLinks} 页，其中页码未核实 ${f.pagesWithUnverifiedNumber} 页；未读到 ${f.unreadPages} 页、站点明确无结果 ${f.explicitEmptyPages} 页。相对本范围所有首页新增 ${f.newLinksAfterFirstPage} 个不同链接。`);
       if (row.skippedAfterUnreadFirstPage) log(`${row.scope}：因首页无法确认，未尝试该组的 ${row.skippedAfterUnreadFirstPage} 个后续页。`);
+    }
+    if (diagnostics.searchCoverage.some(row => row.followup.requestedPages)) {
+      log(`相对所有搜索的首页，后续页跨范围去重后新增 ${diagnostics.searchNewLinksAfterFirstPage} 个链接。链接新增不等于页码已核实。`);
     }
     const reasons = Object.entries(diagnostics.rejectedReasons).map(([reason, count]) => `${reason} ${count}`).join('；');
     if (reasons) log(`过滤原因：${reasons}`);
@@ -1470,6 +1510,7 @@
     renderDiagnostics(diagnostics);
     const hasUnread = state.pageStats.some(unreadSearchPage);
     const paginationUnverified = state.pageStats.some(row => row.issue === 'pagination_unverified');
+    const followupNumberUnverified = diagnostics.searchCoverage.some(row => row.followup.pagesWithUnverifiedNumber);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const diagnosticJson = JSON.stringify(diagnostics, null, 2);
     const diagnosticFilename = `boss-job-filter-diagnostics-v${VERSION}-${stamp}.json`;
@@ -1540,6 +1581,7 @@
     const reviewGate = requirementReviewDataset.qualityGate;
     const completion = hasUnread || paginationUnverified ? '部分完成（搜索覆盖不完整）'
       : state.detailStats.stopReason ? '部分完成（详情验证超时）'
+        : followupNumberUnverified ? '完成（有后续页码未核实）'
         : confirmedEmpty ? '完成（站点明确无结果）' : '完成';
     el('summary').textContent = `${completion}：最终 ${finalJobs.length} 条，完整 JD ${diagnostics.counts.fullJd} 条，Requirement 验收样本 ${reviewGate.selectedCount}/${reviewGate.requiredSampleSize}（${reviewGate.status}）。`;
     log(`Requirement 验收数据：${reviewGate.status}，原始合格 ${reviewGate.eligibleCount} 条，独立合格 ${reviewGate.distinctEligibleCount} 条，近重复排除 ${reviewGate.nearDuplicateCount} 条，已选 ${reviewGate.selectedCount}/${reviewGate.requiredSampleSize}。`);

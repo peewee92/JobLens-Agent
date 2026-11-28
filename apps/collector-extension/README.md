@@ -1,4 +1,4 @@
-# 岗位筛选 v1.6.5
+# 岗位筛选 v1.6.6
 
 一个运行在已登录 BOSS 直聘 Chrome 会话中的通用岗位搜索、采集、筛选与导出工具。
 
@@ -6,9 +6,11 @@
 
 插件支持多城市搜索、全国远程识别、BOSS 私有字体薪资解码、薪资/相关度/招聘者活跃度过滤、详情补采、JD 质量分级、去重统计，并导出 CSV、完整报告 JSON、诊断 JSON 与 JobLens Requirement 验收数据集。
 
+保留原有 19 个默认搜索词。「追加 4 个探索词」只补输入框里还没有的词，不替换已填写的内容，不自动开始或保存。默认武汉＋全国远程、每词两页时，上限为 76 页，全部追加后为 92 页。
+
 批量采集兼容新版左栏岗位列表和旧版列表；新版不会把右侧「更多岗位」算作搜索结果，也不会用招聘者姓名补公司。薪资、公司和地点没有可靠卡片证据时留空。
 
-批量诊断的 `pageStats` 记录每页请求页码、可确认的界面页码、命中的列表版式、新增链接和读取失败的环节；`searchCoverage` 按范围汇总请求、读到结果、去重和过滤。一次重复不会跳过第 3 页。新版后续页没有可确认页码且未读到新链接时，保留已有岗位，并标记搜索覆盖未完成验证。
+批量诊断的 `pageStats` 记录每页请求页码、可确认的界面页码、命中的列表版式、新增链接和读取失败的环节；`searchCoverage` 按范围汇总后续页新增、无新增、页码未核实和读取失败。`searchNewLinksAfterFirstPage` 计算后续页相对全批首页新增的不同链接。链接增加不代表页码已核实；一次重复不会跳过第 3 页。未读的页不算作无新增，已有岗位照常保留。
 
 `evidenceCoverage` 同时给出按范围候选、跨范围按职位链接去重和最终保留数。面议、日/时薪和低于门槛分列；远程范围的「未补采」「详情失败」「已查但无证据」都不是「明确不支持」。这些是候选的证据统计，不改变过滤门槛。
 
@@ -202,12 +204,12 @@ Electron 开发工程师
 ## 新版导出文件名
 
 ```text
-boss-job-filter-v1.6.5-*.csv
-boss-job-filter-report-v1.6.5-*.json
-boss-job-filter-diagnostics-v1.6.5-*.json
-boss-job-filter-requirement-review-v1.6.5-*.json
-boss-job-filter-error-v1.6.5-*.json
-boss-job-filter-quick-v1.6.5-*.json
+boss-job-filter-v1.6.6-*.csv
+boss-job-filter-report-v1.6.6-*.json
+boss-job-filter-diagnostics-v1.6.6-*.json
+boss-job-filter-requirement-review-v1.6.6-*.json
+boss-job-filter-error-v1.6.6-*.json
+boss-job-filter-quick-v1.6.6-*.json
 ```
 
 旧版本已经保存的历史运行结果仍然可以通过插件读取和下载，不需要迁移。
@@ -218,13 +220,13 @@ boss-job-filter-quick-v1.6.5-*.json
 
 如果已经从本目录加载，更新代码后在 `chrome://extensions/` 点「重新加载」，无需卸载，可保留已有配置和上次结果。
 
-1. 如使用打包文件，先解压 `boss-job-filter-extension-v1.6.5.zip`；从仓库安装则直接使用本目录。
+1. 如使用打包文件，先解压 `boss-job-filter-extension-v1.6.6.zip`；从仓库安装则直接使用本目录。
 2. Chrome 打开 `chrome://extensions/`。
 3. 开启“开发者模式”。
 4. 删除或停用旧版，避免同时存在多个版本。
 5. 点击“加载已解压的扩展程序”。
-6. 选择解压后的 `boss-job-filter-extension-v1.6.5` 文件夹，或仓库中的 `apps/collector-extension`。
-7. 确认插件显示名称为 `岗位筛选`，版本为 `1.6.5`，然后刷新已打开的 BOSS 页面。
+6. 选择解压后的 `boss-job-filter-extension-v1.6.6` 文件夹，或仓库中的 `apps/collector-extension`。
+7. 确认插件显示名称为 `岗位筛选`，版本为 `1.6.6`，然后刷新已打开的 BOSS 页面。
 
 维护约定：插件修复或功能迭代后，提交前递增版本号，并同步检查扩展清单、页面显示、导出版本、后端兼容清单和更新记录。
 
