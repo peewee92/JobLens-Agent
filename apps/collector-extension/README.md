@@ -1,4 +1,4 @@
-# 岗位筛选 v1.6.4
+# 岗位筛选 v1.6.5
 
 一个运行在已登录 BOSS 直聘 Chrome 会话中的通用岗位搜索、采集、筛选与导出工具。
 
@@ -18,7 +18,7 @@
 
 详情遇到登录或安全验证时请在原标签页人工处理。等待超时后不会继续打开详情，插件会导出已有结果；`detailStopReason` 和 `detailTargetsUnattempted` 标记停止原因和计划内未尝试的条数。
 
-批量详情与快存共用可见主详情验证：无法确认岗位身份或来源冲突时不用该页字段，折叠或超限只保留片段，不进入岗位要求验收集。列表没显示公司时，可用同一岗位已核实的详情公司补齐；仍缺公司名的候选与保留岗位在诊断中分别计数。缺少可信薪资、活跃或发布时间时不从整页补值；列表卡片上的证据仍可保留。
+批量详情与快存共用可见主详情验证：「公司介绍」不算岗位正文；真正存在多份正文、身份不明或来源冲突时不用该页字段。折叠、超限或缺公司名的岗位不进入岗位要求验收集，仍可在完整报告中核对。列表没显示公司时，可用同一岗位的已核实详情补齐；缺少可信薪资、活跃或发布时间时不从整页补值。
 
 ## v1.6.0：当前岗位快存
 
@@ -202,12 +202,12 @@ Electron 开发工程师
 ## 新版导出文件名
 
 ```text
-boss-job-filter-v1.6.4-*.csv
-boss-job-filter-report-v1.6.4-*.json
-boss-job-filter-diagnostics-v1.6.4-*.json
-boss-job-filter-requirement-review-v1.6.4-*.json
-boss-job-filter-error-v1.6.4-*.json
-boss-job-filter-quick-v1.6.4-*.json
+boss-job-filter-v1.6.5-*.csv
+boss-job-filter-report-v1.6.5-*.json
+boss-job-filter-diagnostics-v1.6.5-*.json
+boss-job-filter-requirement-review-v1.6.5-*.json
+boss-job-filter-error-v1.6.5-*.json
+boss-job-filter-quick-v1.6.5-*.json
 ```
 
 旧版本已经保存的历史运行结果仍然可以通过插件读取和下载，不需要迁移。
@@ -218,13 +218,13 @@ boss-job-filter-quick-v1.6.4-*.json
 
 如果已经从本目录加载，更新代码后在 `chrome://extensions/` 点「重新加载」，无需卸载，可保留已有配置和上次结果。
 
-1. 如使用打包文件，先解压 `boss-job-filter-extension-v1.6.4.zip`；从仓库安装则直接使用本目录。
+1. 如使用打包文件，先解压 `boss-job-filter-extension-v1.6.5.zip`；从仓库安装则直接使用本目录。
 2. Chrome 打开 `chrome://extensions/`。
 3. 开启“开发者模式”。
 4. 删除或停用旧版，避免同时存在多个版本。
 5. 点击“加载已解压的扩展程序”。
-6. 选择解压后的 `boss-job-filter-extension-v1.6.4` 文件夹，或仓库中的 `apps/collector-extension`。
-7. 确认插件显示名称为 `岗位筛选`，版本为 `1.6.4`，然后刷新已打开的 BOSS 页面。
+6. 选择解压后的 `boss-job-filter-extension-v1.6.5` 文件夹，或仓库中的 `apps/collector-extension`。
+7. 确认插件显示名称为 `岗位筛选`，版本为 `1.6.5`，然后刷新已打开的 BOSS 页面。
 
 维护约定：插件修复或功能迭代后，提交前递增版本号，并同步检查扩展清单、页面显示、导出版本、后端兼容清单和更新记录。
 

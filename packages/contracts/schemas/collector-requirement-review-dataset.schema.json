@@ -1,7 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://joblens.local/schemas/collector-requirement-review-dataset.schema.json",
-  "title": "Collector Requirement Review Dataset v1.4.6",
+  "title": "Collector Requirement Review Dataset",
+  "$defs": {
+    "collectorVersion": {
+      "enum": ["1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.5.0", "1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.5"]
+    }
+  },
   "type": "object",
   "required": [
     "version",
@@ -16,7 +21,7 @@
     "candidates"
   ],
   "properties": {
-    "version": {"const": "1.4.6"},
+    "version": {"$ref": "#/$defs/collectorVersion"},
     "generatedAt": {"type": "string", "format": "date-time"},
     "purpose": {"const": "requirement_manual_quality_review"},
     "qualityGate": {
@@ -128,7 +133,7 @@
             "type": "array",
             "maxItems": 0
           },
-          "sourceVersion": {"const": "1.4.6"}
+          "sourceVersion": {"$ref": "#/$defs/collectorVersion"}
         },
         "additionalProperties": true
       }

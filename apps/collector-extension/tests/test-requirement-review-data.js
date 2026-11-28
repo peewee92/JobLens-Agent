@@ -158,6 +158,11 @@ assert.deepStrictEqual(
   Array.from(blockedDataset.qualityGate.blockers),
   ['insufficient_distinct_full_jd_jobs']
 );
+const fullWithoutCompany = { ...eligibleJob(20), company: '  ' };
+const withMissingCompany = buildRequirementReviewDataset([...nineteen, fullWithoutCompany], {}, {});
+assert.strictEqual(withMissingCompany.qualityGate.status, 'blocked');
+assert.strictEqual(withMissingCompany.qualityGate.selectedCount, 19);
+assert.ok(!withMissingCompany.jobs.some(job => job.url === fullWithoutCompany.url));
 
 const twentyPlusCard = [
   ...Array.from({ length: 20 }, (_, index) => eligibleJob(index)),

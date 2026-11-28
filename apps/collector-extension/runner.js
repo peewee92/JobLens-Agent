@@ -526,6 +526,9 @@
       if (config.remotePolicy === 'cardOrDetail' && !job.detailAttempted) {
         return { keep: false, pendingDetail: false, reason: '未识别远程标记（详情未补采）', job, salary, remote, recruiterActivity };
       }
+      if (config.remotePolicy === 'cardOrDetail' && !job.detailSucceeded) {
+        return { keep: false, pendingDetail: false, reason: '未识别远程标记（详情读取失败）', job, salary, remote, recruiterActivity };
+      }
       return { keep: false, pendingDetail: false, reason: '未识别到远程标记', job, salary, remote, recruiterActivity };
     }
 
@@ -892,7 +895,7 @@
   function buildRequirementReviewDataset(finalJobs, config, statistics) {
     const requiredSampleSize = REQUIREMENT_REVIEW_SAMPLE_SIZE;
     const similarityThreshold = 0.82;
-    const eligibleJobs = finalJobs.filter(job => job.requirementReviewEligible);
+    const eligibleJobs = finalJobs.filter(job => job.requirementReviewEligible && clean(job.company));
     const { distinctJobs, excludedNearDuplicates } = selectDistinctRequirementReviewJobs(
       eligibleJobs,
       similarityThreshold

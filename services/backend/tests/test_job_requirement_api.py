@@ -1,11 +1,13 @@
 """HTTP integration tests for Job Requirement Extraction."""
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator, FormatChecker
 from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -359,7 +361,24 @@ def test_collector_v140_ineligible_description_is_blocked_before_model_call(
         ) == 0
 
 
-@pytest.mark.parametrize("collector_version", ["1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4"])
+def test_collector_review_dataset_contract_supports_current_and_historical_exports() -> None:
+    root = Path(__file__).resolve().parents[3]
+    contracts = root / "packages" / "contracts"
+    schema = json.loads((contracts / "schemas" / "collector-requirement-review-dataset.schema.json").read_text())
+    dataset = json.loads((contracts / "examples" / "collector-requirement-review-dataset.example.json").read_text())
+    manifest = json.loads((root / "apps" / "collector-extension" / "manifest.json").read_text())
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    assert dataset["version"] == manifest["version"]
+    validator.validate(dataset)
+    for historical in ("1.4.6", "1.6.4"):
+        dataset["version"] = dataset["jobs"][0]["sourceVersion"] = historical
+        validator.validate(dataset)
+    dataset["jobs"][0]["company"] = ""
+    assert {tuple(error.absolute_path) for error in validator.iter_errors(dataset)} == {("jobs", 0, "company")}
+
+
+@pytest.mark.parametrize("collector_version", ["1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.5"])
 @pytest.mark.parametrize("quality", [{}, {"descriptionQuality": "partial_jd", "requirementReviewEligible": False}])
 def test_collector_v16x_requires_positive_readiness_before_model_call(api_environment, collector_version, quality) -> None:
     client, factory = api_environment
@@ -377,7 +396,7 @@ def test_collector_v16x_requires_positive_readiness_before_model_call(api_enviro
 
 @pytest.mark.parametrize(
     "collector_version",
-    ["1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.5.0", "1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4"],
+    ["1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.5.0", "1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.5"],
 )
 def test_collector_v14x_full_jd_can_run_requirement_extraction(
     api_environment: tuple[TestClient, sessionmaker[Session]],

@@ -32,7 +32,7 @@ const descSelector = '.job-detail-section .job-sec-text, .job-detail .job-sec-te
 const recommendationSelector = '.recommend-job, .job-recommend, .job-card-wrapper, .job-card-box, .similar-job, aside';
 
 function capture({
-  description = jd, fold, crop, recommendations, nestedRecommendations, duplicate, missing, noCompany,
+  description = jd, fold, crop, recommendations, nestedRecommendations, duplicate, missing, noCompany, companySection,
   canonical = jobUrl, href = jobUrl + '?sessionId=local-test#page', expectedUrl = jobUrl, bulk = false,
   cardTitle = '示例工程师', bannerText = '',
   title = '示例工程师 - BOSS直聘', dialog = '', inProgress = false, area = '深圳', salary = '20-30K'
@@ -43,7 +43,7 @@ function capture({
     clamp: fold === 'clamp' ? '5' : null,
     children: {
       [controls]: fold === 'button' ? [element('查看完整岗位描述')] : [],
-      [recommendationSelector]: nestedRecommendations ? [element('推荐职位')] : []
+      [`${recommendationSelector}, .job-detail-company`]: nestedRecommendations ? [element('推荐职位')] : []
     }
   });
   const banner = element(bannerText, { children: {
@@ -56,6 +56,7 @@ function capture({
     [descSelector]: [
       ...(missing ? [] : [desc]),
       ...(recommendations ? [element('别的岗位', { classes: ['.recommend-job'] }), element('隐藏正文', { hidden: true })] : []),
+      ...(companySection ? [element('公司介绍。'.repeat(150), { classes: ['.job-detail-company'] })] : []),
       ...(duplicate ? [element('也像主详情的正文')] : [])
     ],
     'link[rel="canonical"]': canonical ? [element('', { href: canonical })] : [],
@@ -86,6 +87,15 @@ test('bulk uses the same bounded detail and never fills fields from the whole pa
   assert.equal(detail.recruiterActive, '刚刚活跃');
   assert.equal(detail.publishedAt, '');
   assert.equal('detailText' in detail, false);
+});
+
+test('a sibling company introduction, even if longer, is not a second job description', () => {
+  const detail = capture({ bulk: true, companySection: true });
+  assert.equal(detail.description, jd);
+  assert.equal(detail.requirementReviewEligible, true);
+  assert.equal(capture({ companySection: true }).job.description, jd);
+  assert.equal(capture({ companySection: true, missing: true }).job.descriptionQuality, 'unavailable');
+  assert.match(capture({ bulk: true, companySection: true, duplicate: true }).error, /多个岗位描述/);
 });
 
 test('bulk rejects stale identity and carries visible folding or clipping as blockers', () => {

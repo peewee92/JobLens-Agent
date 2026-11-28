@@ -215,6 +215,11 @@ assert.strictEqual(onsiteInRemoteScope.reason, '待详情页确认远程（卡�
 const onsiteInRemoteScopeFinal = classify(onsiteInRemoteScope.job, recruiterFilterConfig, 'final');
 assert.strictEqual(onsiteInRemoteScopeFinal.keep, false);
 assert.strictEqual(onsiteInRemoteScopeFinal.reason, '未识别远程标记（详情未补采）');
+for (const [detailSucceeded, reason] of [[false, '未识别远程标记（详情读取失败）'], [true, '未识别到远程标记']]) {
+  const row = classify({ ...onsiteInRemoteScope.job, detailAttempted: true, detailSucceeded }, recruiterFilterConfig);
+  assert.strictEqual(row.keep, false);
+  assert.strictEqual(row.reason, reason);
+}
 
 const remoteWithEvidence = classify({
   title: 'AI 应用开发工程师（可远程）',

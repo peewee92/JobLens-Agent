@@ -397,7 +397,7 @@
   function extractDetail(meta = {}, digitMap = {}) {
     const result = readCurrentJob(meta.url, { bulk: true, expectedTitle: meta.title, digitMap });
     if (result.status === 'blocked') return { blocked: true };
-    if (result.status === 'conflict') return { error: '岗位详情来源冲突，未使用该页字段' };
+    if (result.status === 'conflict') return { error: `岗位详情来源冲突（${result.reason}），未使用该页字段` };
     if (result.status !== 'preview' || !result.job.description) return { error: '岗位详情尚未就绪或地址已变化' };
     return { ...result.job, collectedAt: new Date().toISOString() };
   }
@@ -412,18 +412,22 @@
     if (document.readyState === 'loading') return { status: 'unready' };
 
     const recommended = '.recommend-job, .job-recommend, .job-card-wrapper, .job-card-box, .similar-job, aside';
+    // Company introductions reuse .job-sec-text inside .job-detail, but are not a second JD.
+    const outsideDescription = `${recommended}, .job-detail-company`;
     const banners = all(document, '.job-banner').filter(node => !node.closest(recommended));
     const descriptions = all(document, '.job-detail-section .job-sec-text, .job-detail .job-sec-text')
-      .filter(node => !node.closest(recommended));
-    if (banners.length > 1 || descriptions.length > 1) return { status: 'conflict' };
+      .filter(node => !node.closest(outsideDescription));
+    const conflict = reason => ({ status: 'conflict', reason });
+    if (banners.length > 1) return conflict('多个岗位头部');
+    if (descriptions.length > 1) return conflict('多个岗位描述');
     if (!banners.length) return { status: 'unready' };
     const banner = banners[0];
-    if (all(banner, recommended).length) return { status: 'conflict' };
+    if (all(banner, recommended).length) return conflict('岗位头部混入推荐内容');
     const identities = [
       ...document.querySelectorAll('link[rel="canonical"]'),
       ...all(banner, 'a[href*="/job_detail/"]')
     ];
-    if (identities.some(node => currentBossJobUrl(node.href) !== pageUrl)) return { status: 'conflict' };
+    if (identities.some(node => currentBossJobUrl(node.href) !== pageUrl)) return conflict('详情页面的岗位链接不一致');
     const titles = all(banner, 'h1');
     const companies = [...new Set(all(document, [
       '.sider-company .company-info a[href*="/gongsi/"]',
@@ -432,10 +436,11 @@
       '.job-detail .company-info a[href*="/gongsi/"]'
     ].join(', ')).filter(node => !node.closest('.recommend-job, .job-recommend, .job-card-wrapper, .job-card-box, .similar-job'))
       .map(visibleText).filter(Boolean))];
-    if (titles.length > 1 || companies.length > 1) return { status: 'conflict' };
+    if (titles.length > 1) return conflict('多个岗位标题');
+    if (companies.length > 1) return conflict('公司来源不一致');
     const title = decodeBossText(visibleText(titles[0]), digitMap).text;
     if (title && expectedTitle && title !== decodeBossText(expectedTitle, digitMap).text) {
-      return { status: 'conflict' };
+      return conflict('列表与详情标题不一致');
     }
     const company = companies[0] || '';
     if (!title || (!bulk && !company) || title.normalize('NFKC').length > 255 || company.normalize('NFKC').length > 255) {
@@ -443,7 +448,7 @@
     }
 
     const node = descriptions[0];
-    if (node && all(node, recommended).length) return { status: 'conflict' };
+    if (node && all(node, outsideDescription).length) return conflict('岗位描述混入其他区域');
     const section = node?.closest('.job-detail-section') || node;
     const layout = node ? getComputedStyle(node) : null;
     const raw = decodeBossMultilineText(node?.innerText || '', digitMap).text;
