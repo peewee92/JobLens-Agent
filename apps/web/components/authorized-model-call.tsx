@@ -178,6 +178,7 @@ function ModelCallForPlan({jobId, plan: initialPlan, disabled, kind, reportHref,
       <p>请求尝试：{record.attempts}；输入用量：{record.inputTokens ?? "未知"}；输出用量：{record.outputTokens ?? "未知"}。</p>
       {completedHref && <a href={workspacePath(completedHref)}>{semantic ? "查看刚保存的匹配结果" : "查看已保存的岗位要求（不调用模型）"}</a>}
       {record.errorCode === "semantic_output_not_grounded" && <p role="alert" className="notice">模型返回的说明未通过经历证据核对，没有保存完整匹配建议。下方仍可查看规则判断。重新授权会再发起一次请求，可能再次收费。</p>}
+      {record.responseStatus === 429 && <p role="alert" className="notice">模型服务返回 HTTP 429，本次没有获得分析结果。请到模型服务商核对账户的请求和用量限制，等额度恢复后再按需授权。系统不会自动重试或切换模型。</p>}
       {record.responseStatus === 402 ? <p role="alert" className="notice">模型服务返回 HTTP 402，账户或计费条件未满足，尚未获得可用分析结果。请先到已配置的模型服务商核对余额、额度或账户状态，再回来明确授权新的一次调用。修改岗位描述不能解决此问题；系统不会自动充值、重试或切换模型。当前用量未知，不代表费用为零。</p> : null}
     </div> : null}
     {running || unknown ? <div><button type="button" disabled={busy} onClick={check}>查询原请求状态（不调用模型）</button>

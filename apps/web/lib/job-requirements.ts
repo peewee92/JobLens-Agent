@@ -1,9 +1,42 @@
 import type {
+  JobMatchReport,
   JobRequirement,
+  JobRequirementExtraction,
   JobRequirementReleaseReadiness,
   RequirementImportance,
   RequirementType,
+  UserProfile,
 } from "@/lib/contracts";
+
+export function matchReportSourceReferences(
+  report: JobMatchReport,
+  extraction: JobRequirementExtraction | null,
+  profile: UserProfile | null,
+) {
+  const requirements = extraction?.jobId === report.jobId && extraction.extractionId === report.extractionId
+    ? new Map(extraction.requirements.map(item => [item.id, item]))
+    : null;
+  const evidence = profile?.id === report.profileId && profile.version === report.profileVersion
+    ? new Map(profile.evidence.map(item => [item.id, item.summary]))
+    : null;
+  return {
+    jobId: report.jobId, extractionId: report.extractionId, profileId: report.profileId, profileVersion: report.profileVersion,
+    rows: report.requirementResults.map(item => {
+      const source = requirements?.get(item.requirementId);
+      return {
+        requirementId: item.requirementId,
+        quote: source?.jobId === report.jobId && source.extractionId === report.extractionId &&
+          source.originalText === item.originalText && source.evidenceSpan.trim() ? source.evidenceSpan : null,
+        evidence: [...new Set(item.evidenceIds)].flatMap(id => {
+          const summary = evidence?.get(id);
+          return summary?.trim() ? [{id, summary}] : [];
+        }),
+      };
+    }),
+  };
+}
+
+export const requirementCardId = (requirementId: string) => `requirement-${requirementId}`;
 
 export function requirementTypeLabel(type: RequirementType): string {
   return {

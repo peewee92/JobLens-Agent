@@ -5,7 +5,8 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {SavedMatchReportNotice} from "../components/saved-match-report-notice";
 import {MatchReportRequirementDetails} from "../components/job-match-report-panel";
 import {reportStaleReasonLabel} from "../lib/match-report";
-import type {MatchReportHistoryItem} from "../lib/contracts";
+import {matchReportSourceReferences} from "../lib/job-requirements";
+import type {JobMatchReport, JobRequirementExtraction, MatchReportHistoryItem, UserProfile} from "../lib/contracts";
 
 function result(isCurrent: boolean): MatchReportHistoryItem {
   return {
@@ -62,4 +63,52 @@ test("the saved report exposes every frozen explanation, not just the three feat
   assert.match(html, /只有实践，不能证明精通/);
   assert.match(html, /引用了 1 条已确认经历/);
   assert.match(html, /没有引用已确认经历/);
+});
+
+test("逐条匹配依据只显示报告所引用的同版本原句和经历", () => {
+  const requirements: JobMatchReport["requirementResults"] = [{
+    requirementId: "r1", originalText: "编写内部服务", requirementIndex: 0,
+    type: "skill", importance: "must_have", normalizedCapability: "Python",
+    eligibilityStatus: "conditional", semanticVerdict: "partial", reason: "现有证据有限。",
+    evidenceIds: ["proof"], profileFactRefs: [],
+  }];
+  const report = {
+    jobId: "job", extractionId: "ex", profileId: "profile", profileVersion: 2,
+    requirementResults: requirements,
+  } as JobMatchReport;
+  const extraction = {
+    jobId: "job", extractionId: "ex",
+    requirements: [{id: "r1", jobId: "job", extractionId: "ex",
+      originalText: "编写内部服务", evidenceSpan: "任职要求：编写内部服务。"}],
+  } as JobRequirementExtraction;
+  const profile = {
+    id: "profile", version: 2, evidence: [
+      {id: "proof", summary: "维护现有脚本。", source: "不应暴露的来源文字"},
+      {id: "unrelated", summary: "不相关的私有资料"},
+    ],
+  } as UserProfile;
+
+  const sources = matchReportSourceReferences(report, extraction, profile);
+  const actual = renderToStaticMarkup(React.createElement(MatchReportRequirementDetails, {
+    requirements, sources, visibleExtractionId: "ex",
+  }));
+  assert.match(actual, /查看这一条的原文和经历/);
+  assert.match(actual, /href="#requirement-r1"/);
+  assert.match(actual, /任职要求：编写内部服务/);
+  assert.match(actual, /维护现有脚本/);
+  assert.doesNotMatch(actual, /不应暴露的来源文字|不相关的私有资料/);
+
+  const older = renderToStaticMarkup(React.createElement(MatchReportRequirementDetails, {
+    requirements, sources: matchReportSourceReferences(report, extraction, {...profile, version: 3}),
+    visibleExtractionId: "new-ex",
+  }));
+  assert.match(older, /任职要求：编写内部服务/);
+  assert.match(older, /无法读取报告所用版本的经历摘要/);
+  assert.doesNotMatch(older, /维护现有脚本|href="#requirement-/);
+
+  const unavailable = renderToStaticMarkup(React.createElement(MatchReportRequirementDetails, {
+    requirements, sources: matchReportSourceReferences(report, {...extraction, jobId: "another-job"}, null),
+  }));
+  assert.match(unavailable, /无法读取这版岗位原文片段/);
+  assert.doesNotMatch(unavailable, /任职要求：编写内部服务|维护现有脚本/);
 });

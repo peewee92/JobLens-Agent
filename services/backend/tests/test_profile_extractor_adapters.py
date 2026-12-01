@@ -129,7 +129,16 @@ def test_openai_adapter_supports_chat_completions_gateway_controls() -> None:
     assert captured["enable_thinking"] is False
     assert captured["max_completion_tokens"] == 4096
     assert captured["response_format"]["type"] == "json_schema"
-    assert captured["response_format"]["json_schema"]["strict"] is True
+    structured = captured["response_format"]["json_schema"]
+    assert structured["strict"] is True
+    prompt = captured["messages"][0]["content"]
+    assert 'use ["e1"], never ["evidence.0"]' in prompt
+    assert "Read the entire resume" in prompt
+    assert "Prioritize concrete project or work evidence" in prompt
+    assert "never cite an unrelated evidence item" in prompt
+    assert "at most 8 evidence items and 8 skills" in prompt
+    evidence_keys = structured["schema"]["$defs"]["_SkillOutput"]["properties"]["evidenceKeys"]
+    assert "Copy exact evidence[].key values" in evidence_keys["description"]
     assert result.output.skills[0].name == "React"
     assert result.input_tokens == 121
     assert result.output_tokens == 71
@@ -150,6 +159,25 @@ def test_openai_chat_completions_error_preserves_gateway_trace_id() -> None:
             extractor.extract(
                 "8 年前端经验。负责 React 开发，所有内容均来自简历事实。"
             )
+
+
+def test_profile_adapter_reports_groq_error_code_without_echoing_response_content() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": {
+            "code": "json_validate_failed",
+            "message": "PRIVATE",
+            "failed_generation": "PRIVATE",
+        }})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        extractor = OpenAIProfileExtractor(
+            api_key="test-key", model="qwen/qwen3.8-27b",
+            base_url="https://api.groq.com/openai/v1",
+            api_style="chat_completions", client=client,
+        )
+        with pytest.raises(ProfileExtractorFailedError, match="json_validate_failed") as error:
+            extractor.extract("Synthetic resume text that should never appear in the error.")
+    assert "PRIVATE" not in str(error.value)
 
 
 def test_openai_adapter_requires_credentials_and_model() -> None:

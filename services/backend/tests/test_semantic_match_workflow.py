@@ -123,6 +123,33 @@ def _workflow(
     )
 
 
+@pytest.mark.parametrize(("requirement", "summary", "missing"), [
+    ("负责Al Agent智能体的方案设计、链路开发、工具调用编排,任务规划逻辑开发",
+     "独立完成智能体应用的全栈研发。", ("工具调用编排", "任务规划")),
+    ("基于大模型结合RAG、Function-Calling、多轮对话等能力,搭建业务智能体原型并落地上线",
+     "实现混合检索、权限管理与预算限制。计划将智能体上线。", ("Function Calling", "多轮对话", "智能体上线")),
+    ("基于大模型结合RAG、Function-Calling、多轮对话等能力,搭建业务智能体原型并落地上线",
+     "实现 RAG。实现 Function Calling。开发多轮对话。已上线业务智能体。", ()),
+])
+def test_agent_responsibility_requires_more_than_full_stack_or_rag(session_factory, requirement, summary, missing):
+    eligibility = _eligibility(status=RequirementFitStatus.CONDITIONAL)
+    eligibility = replace(eligibility, requirements=(replace(
+        eligibility.requirements[0], original_text=requirement, type=RequirementType.RESPONSIBILITY,
+    ),))
+    retrieval = _related_retrieval()
+    group = retrieval.requirements[0]
+    proof = replace(group.candidates[0], relevance_tier=EvidenceRelevanceTier.DIRECT, summary=summary)
+    retrieval = replace(retrieval, requirements=(replace(
+        group, original_text=requirement, type=RequirementType.RESPONSIBILITY, candidates=(proof,),
+    ),))
+    result = _workflow(session_factory, FixtureSemanticMatcher()).execute(eligibility=eligibility, evidence=retrieval)
+    row = result.assessments[0]
+    assert row.verdict is (SemanticMatchVerdict.PARTIAL if missing else SemanticMatchVerdict.MATCHED)
+    assert all(label in row.reason for label in missing)
+    assert row.evidence_ids == (proof.evidence_id,)
+    assert row.eligibility_status is RequirementFitStatus.CONDITIONAL
+
+
 def test_related_mcp_evidence_can_be_partial_but_cannot_override_blocked(
     session_factory: sessionmaker[Session],
 ) -> None:
@@ -138,14 +165,14 @@ def test_related_mcp_evidence_can_be_partial_but_cannot_override_blocked(
     assert result.assessments[0].profile_fact_refs == ()
     assert result.provider_calls == 1
     assert result.trace_runs_created == 1
-    assert result.prompt_version == "semantic-match-v4"
+    assert result.prompt_version == "semantic-match-v5"
     assert result.trace_run_id is not None
 
     with session_factory() as session:
         trace = session.get(TraceSpanORM, result.trace_run_id)
         assert trace is not None
         assert trace.capability == "semantic_match"
-        assert trace.prompt_version == "semantic-match-v4"
+        assert trace.prompt_version == "semantic-match-v5"
         assert trace.output["assessments"][0]["verdict"] == "partial"
         assert trace.input_refs["jobId"] == "job_1"
         assert trace.input_refs["candidateEvidenceIds"] == ["ev_tools"]
@@ -278,6 +305,8 @@ def test_preference_context_survives_semantic_workflow_and_report_builder(sessio
 @pytest.mark.parametrize("clause,expected", [
     ("精通 Python/C++/Rust", SemanticMatchVerdict.PARTIAL),
     ("熟练掌握至少一门后端编程语言：Go / Python / Rust / C++", SemanticMatchVerdict.PARTIAL),
+    ("熟练使用 Python 实现内部服务", SemanticMatchVerdict.PARTIAL),
+    ("熟练运用 Python 维护接口", SemanticMatchVerdict.PARTIAL),
     ("熟悉 Python/Java 至少一种编程语言", SemanticMatchVerdict.MATCHED),
 ])
 def test_boss_project_usage_does_not_prove_expert_level(session_factory, clause, expected):

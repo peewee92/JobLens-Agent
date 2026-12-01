@@ -5,6 +5,7 @@ import json
 from collections.abc import Iterable
 from dataclasses import replace
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -158,6 +159,7 @@ class OpenAISemanticMatcher(AbstractSemanticMatcher):
         # These short references only exist inside one provider round trip.
         # Keep actual IDs in authorization, validation, traces and saved reports.
         evidence_ids: dict[tuple[str, str], str] = {}
+        evidence_refs: dict[str, str] = {}
         requirement_ids: dict[str, str] = {}
         wire_requirements = []
         for index, item in enumerate(requirements, 1):
@@ -165,7 +167,12 @@ class OpenAISemanticMatcher(AbstractSemanticMatcher):
             requirement_ids[ref] = item.requirement_id
             candidates = []
             for candidate in item.candidates:
-                evidence_ref = f"E{len(evidence_ids) + 1:02d}"
+                # The same evidence can be offered to several requirements. A
+                # stable request-local label avoids two names for the same fact,
+                # without authorizing it for any requirements it wasn't sent to.
+                evidence_ref = evidence_refs.setdefault(
+                    candidate.evidence_id, f"E{len(evidence_refs) + 1:02d}"
+                )
                 evidence_ids[ref, evidence_ref] = candidate.evidence_id
                 candidates.append(replace(candidate, evidence_id=evidence_ref))
             wire_requirements.append(replace(item, requirement_id=ref, candidates=tuple(candidates)))
@@ -227,7 +234,11 @@ class OpenAISemanticMatcher(AbstractSemanticMatcher):
                     },
                 },
             }
-            if self._enable_thinking is not None:
+            if urlsplit(self._base_url).hostname == "api.groq.com" and self._model == "qwen/qwen3.8-27b":
+                # The completion cap includes reasoning. Leave it for the full
+                # structured assessment unless deep reasoning was opted into.
+                request_body["reasoning_effort"] = "default" if self._enable_thinking else "none"
+            elif self._enable_thinking is not None:
                 request_body["enable_thinking"] = self._enable_thinking
             if self._max_completion_tokens is not None:
                 request_body["max_completion_tokens"] = self._max_completion_tokens
@@ -382,10 +393,12 @@ _SYSTEM_PROMPT = """Judge how well each supplied Profile Evidence candidate supp
 Rules:
 - Use only the supplied JobRequirement and candidate Evidence as career facts. You may use general technical/domain knowledge only to judge the relationship between capabilities explicitly named in those inputs; never invent unstated career facts.
 - Return each requested requirement exactly once and in the same order.
+- Copy requirementId and evidenceIds exactly from the input. For each assessment, cite only IDs listed in that requirement's own candidates; do not copy evidence from another requirement unless it is also a candidate for this one.
 - matched means cited Evidence explicitly demonstrates the requirement.
 - Preserve the logical operator in originalText. An explicit "X or Y" (或、任选其一、同等或等效条件) is satisfied by either branch; never call one alternative "half" of the requirement or require both. Judge any shared qualifier separately. If the evidence supports one alternative but not the shared context, name only the missing context when explaining a partial verdict.
 - Write the reason in the language of originalText; keep technical identifiers and any quoted words verbatim.
 - related-only Evidence can never justify matched.
+- A technology listed in a stack or mentioned in an interface-design role does not by itself demonstrate hands-on proficiency or ownership of implementation.
 - partial requires a meaningful shared core mechanism, protocol/runtime semantics, data model, API pattern, or implementation concern that makes the demonstrated capability genuinely transferable to the requirement.
 - Surface workflow similarity, shared business context, generic scheduling, generic CRUD, or merely being in the same broad technology area is not enough for partial; use not_matched when the shared mechanism is weak or absent.
 - Do not choose not_matched only because the exact target technology or phrase is absent. If the Evidence concretely demonstrates a transferable core capability, use partial.

@@ -116,6 +116,41 @@ def test_openai_requirement_adapter_allows_raw_buffer_above_final_requirement_li
     assert len(result.output.requirements) == 51
 
 
+def test_openai_requirement_adapter_splits_stitched_numbered_source_items() -> None:
+    description = (
+        "## 任职要求\n1. 掌握 Python;2. 有接口开发经验\n"
+        "## 优先条件\n1. 有容器部署经验\n2. 有监控经验者加分\n"
+        "## 岗位职责\n1. 负责系统交付"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        request_text = json.loads(request.content)["messages"][1]["content"]
+        assert "[S0002] 1. 掌握 Python" in request_text
+        assert "[S0003] 2. 有接口开发经验" in request_text
+        output = {"requirements": [
+            {
+                "type": kind, "originalText": fact, "normalizedCapability": None,
+                "importance": importance, "sourceCandidateId": candidate, "confidence": 0.99,
+            }
+            for candidate, fact, importance, kind in (
+                ("S0003", "有接口开发经验", "must_have", "experience"),
+                ("S0005", "有容器部署经验", "must_have", "experience"),
+                ("S0006", "有监控经验者加分", "bonus", "experience"),
+                ("S0008", "负责系统交付", "must_have", "responsibility"),
+            )
+        ]}
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": json.dumps(output)}}],
+        })
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = OpenAIJobRequirementExtractor(
+            api_key="test-key", model="test-model", api_style="chat_completions", client=client,
+        ).extract(description)
+    assert result.output.requirements[0].evidence_span == "2. 有接口开发经验"
+    assert all(row.evidence_span in description for row in result.output.requirements)
+
+
 def test_openai_requirement_adapter_canonicalizes_formal_v4296_case_8_same_source_capability_fanout() -> None:
     evidence = "•对RAG和agent框架有基本了解,包括但不限于 langChain、llama index、autoGen、metaGPT等。"
 
@@ -317,7 +352,11 @@ def test_openai_requirement_adapter_prompt_preserves_requirement_importance_scop
     assert "do not relabel a duty as `skill`" in prompt
 
 
-def test_openai_requirement_adapter_uses_flat_provider_schema_and_keeps_backend_skill_validation() -> None:
+@pytest.mark.parametrize(("base_url", "union"), [
+    ("https://example.test/v1", "oneOf"),
+    ("https://api.groq.com/openai/v1", "anyOf"),
+])
+def test_openai_requirement_adapter_uses_flat_provider_schema_and_keeps_backend_skill_validation(base_url, union) -> None:
     captured: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -352,7 +391,7 @@ def test_openai_requirement_adapter_uses_flat_provider_schema_and_keeps_backend_
         OpenAIJobRequirementExtractor(
             api_key="test-key",
             model="test-model",
-            base_url="https://example.test/v1",
+            base_url=base_url,
             api_style="chat_completions",
             client=client,
         ).extract("岗位要求：熟练掌握 Python。")
@@ -361,9 +400,18 @@ def test_openai_requirement_adapter_uses_flat_provider_schema_and_keeps_backend_
     skill_schema = schema["$defs"]["_SkillRequirementOutput"]
     other_schema = schema["$defs"]["_OtherRequirementOutput"]
     items = schema["properties"]["requirements"]["items"]
-    assert len(items["oneOf"]) == 2
-    assert "discriminator" not in items
+    assert set(items) == {union}
+    assert len(items[union]) == 2
     assert skill_schema["properties"]["type"]["const"] == "skill"
+    assert "skill" not in other_schema["properties"]["type"]["enum"]
+    if union == "anyOf":
+        for branch in (skill_schema, other_schema):
+            importance = branch["properties"]["importance"]
+            assert importance["type"] == "string"
+            assert importance["pattern"] == "^(must_have|preferred|bonus)$"
+        assert "RequirementImportance" not in schema["$defs"]
+    else:
+        assert skill_schema["properties"]["importance"]["$ref"] == "#/$defs/RequirementImportance"
     assert skill_schema["properties"]["normalizedCapability"]["type"] == "string"
     assert skill_schema["properties"]["normalizedCapability"]["minLength"] == 1
     assert "sourceCandidateId" in skill_schema["required"]

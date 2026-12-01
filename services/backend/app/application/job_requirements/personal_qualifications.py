@@ -10,13 +10,16 @@ from app.application.job_requirements.validation import (
 )
 from app.domain.job_requirements import RequirementImportance, RequirementType
 
-POLICY = "personal-quals-v2"
-QUALIFICATION_POLICIES = {"personal-quals-v1", POLICY}
+POLICY = "personal-quals-v3"
+QUALIFICATION_POLICIES = {"personal-quals-v1", "personal-quals-v2", POLICY}
 
 _LIST_PREFIX = r"(?:\d+\s*[.．、)）]\s*)?"
 _PREFERRED_HEADING = re.compile(
-    rf"{_LIST_PREFIX}(?:优先条件|优先项|优先资格|具备以下条件者优先)\s*[:：]"
+    rf"{_LIST_PREFIX}(?:#{{1,6}}\s+)?(?:【\s*)?"
+    r"(?:优先条件|优先项|优先资格|具备以下条件者优先|preferred qualifications?)\s*(?:】)?\s*[:：]?",
+    re.IGNORECASE,
 )
+_EXPLICIT_HARD = re.compile(rf"^{_LIST_PREFIX}(?:必须|硬性要求|must\b)", re.IGNORECASE)
 _CORE_ALTERNATIVES = re.compile(
     rf"{_LIST_PREFIX}(?:掌握|熟悉)[^。；;]+、[^。；;]+至少一种(?:核心)?能力[。；;]?"
 )
@@ -72,7 +75,7 @@ def _inside_preferred_section(description: str, quote_start: int) -> bool:
         if _PREFERRED_HEADING.fullmatch(line):
             return True
         if (_SECTION_HEADING_PATTERN.fullmatch(line) or _BONUS_SECTION_HEADING_PATTERN.fullmatch(line)
-                or re.fullmatch(r"[^。；;：:]{1,24}[:：]", line)):
+                or re.fullmatch(r"(?:#{1,6}\s+.+|【[^】]+】\s*[:：]?|[^。；;：:]{1,24}[:：])", line)):
             return False
     return False
 
@@ -125,7 +128,10 @@ def preserve_grounded_qualifications(
         if anchor is None or source_anchor is None:
             items.append(row)
             continue
-        if (row.importance is RequirementImportance.BONUS and not re.search(r"加分|bonus", quote, re.I)
+        # This runs after generic experience normalization: it can otherwise
+        # promote “有…经验” despite the original heading explicitly making it optional.
+        if (row.importance is not RequirementImportance.PREFERRED
+                and not re.search(r"加分|bonus", quote, re.I) and not _EXPLICIT_HARD.search(quote)
                 and _inside_preferred_section(description, source_anchor[0] + anchor[0])):
             items.append(replace(row, importance=RequirementImportance.PREFERRED))
             repairs.append((index, "preserve_preferred_section"))

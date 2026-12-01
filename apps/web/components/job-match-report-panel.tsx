@@ -18,8 +18,11 @@ import {
   matchRecommendationDescriptions,
   matchRecommendationLabels,
 } from "@/lib/match-report";
+import {requirementCardId, type matchReportSourceReferences} from "@/lib/job-requirements";
 import {savedModelReportHref} from "@/lib/authorized-model-results";
 import {userFacingApiError} from "@/lib/user-facing-errors";
+
+type ReportSources = ReturnType<typeof matchReportSourceReferences>;
 
 export function JobMatchReportPanel({
   jobId,
@@ -30,6 +33,8 @@ export function JobMatchReportPanel({
   profileHref,
   compareHref,
   compareLabel,
+  sources,
+  visibleExtractionId,
 }: {
   jobId: string;
   enabled: boolean;
@@ -39,6 +44,8 @@ export function JobMatchReportPanel({
   profileHref?: string;
   compareHref?: string;
   compareLabel?: string;
+  sources?: ReportSources;
+  visibleExtractionId?: string;
 }) {
   const inFlight = useRef(false);
   const [report, setReport] = useState<JobMatchReport | null>(savedResult?.report ?? null);
@@ -194,26 +201,49 @@ export function JobMatchReportPanel({
             </section>
           </div>
 
-          <MatchReportRequirementDetails requirements={report.requirementResults} />
+          <MatchReportRequirementDetails requirements={report.requirementResults} visibleExtractionId={visibleExtractionId}
+            sources={sources?.jobId === report.jobId && sources.extractionId === report.extractionId &&
+              sources.profileId === report.profileId && sources.profileVersion === report.profileVersion ? sources : undefined} />
         </div>
       ) : null}
     </div>
   );
 }
 
-export function MatchReportRequirementDetails({requirements}: {requirements: MatchReportRequirementResult[]}) {
+export function MatchReportRequirementDetails({requirements, sources, visibleExtractionId}: {
+  requirements: MatchReportRequirementResult[];
+  sources?: ReportSources;
+  visibleExtractionId?: string;
+}) {
   if (!requirements.length) return null;
+  const rows = new Map(sources?.rows.map(row => [row.requirementId, row]));
   return <details>
     <summary>查看本份报告的逐条判断（{requirements.length} 条）</summary>
     <div className="eligibility-result-list">
-      {requirements.map(item => <article className="eligibility-result-card" key={item.requirementId}>
-        <span className="tag">{coverageLabels[requirementCoverage(item)]}</span>
-        <strong>{item.originalText}</strong>
-        <MatchReason reason={item.reason} />
-        <small className="muted-copy">{item.evidenceIds.length > 0
-          ? `引用了 ${item.evidenceIds.length} 条已确认经历`
-          : "没有引用已确认经历"}{item.profileFactRefs.length > 0 ? "；判断依据包含已确认的职业资料" : ""}</small>
-      </article>)}
+      {requirements.map(item => {
+        const source = rows.get(item.requirementId);
+        return <article className="eligibility-result-card" key={item.requirementId}>
+          <span className="tag">{coverageLabels[requirementCoverage(item)]}</span>
+          <strong>{item.originalText}</strong>
+          <MatchReason reason={item.reason} />
+          <small className="muted-copy">{item.evidenceIds.length > 0
+            ? `引用了 ${item.evidenceIds.length} 条已确认经历`
+            : "没有引用已确认经历"}{item.profileFactRefs.length > 0 ? "；判断依据包含已确认的职业资料" : ""}</small>
+          {source ? <details className="requirement-source">
+            <summary>查看这一条的原文和经历</summary>
+            {source.quote ? <>
+              <blockquote>{source.quote}</blockquote>
+              {sources?.extractionId === visibleExtractionId &&
+                <a href={`#${encodeURIComponent(requirementCardId(item.requirementId))}`}>跳到对应岗位要求</a>}
+            </> : <p>无法读取这版岗位原文片段；上方保留的是当时报告中的要求文字。</p>}
+            {source.evidence.length > 0 && <ul aria-label="当时引用的已确认经历">
+              {source.evidence.map(proof => <li key={proof.id}>{proof.summary}</li>)}
+            </ul>}
+            {source.evidence.length < new Set(item.evidenceIds).size &&
+              <p>无法读取报告所用版本的经历摘要（全部或部分），未使用其他版本替代。</p>}
+          </details> : null}
+        </article>;
+      })}
     </div>
   </details>;
 }

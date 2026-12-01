@@ -512,7 +512,7 @@ def test_boss_specialty_years_only_use_total_as_an_upper_bound(quote, evidence, 
         assert result.eligibility is EligibilityDecision.BLOCKED
 
 
-@pytest.mark.parametrize("phrase", ["精通", "熟练掌握"])
+@pytest.mark.parametrize("phrase", ["精通", "熟练掌握", "熟练使用", "熟练运用"])
 @pytest.mark.parametrize("level,links,expected", [
     (SkillLevel.WORKING, ("ev_frontend",), RequirementFitStatus.CONDITIONAL),
     (SkillLevel.STRONG, (), RequirementFitStatus.CONDITIONAL),

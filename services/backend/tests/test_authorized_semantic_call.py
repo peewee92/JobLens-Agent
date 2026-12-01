@@ -302,7 +302,7 @@ def test_specialty_years_show_only_verified_scope_in_saved_report(authorized_mat
     assert '擅自' not in assessment['reason']
     assert saved['matchedRequirementIds'] == [] and saved['strengths'] == []
     assert saved['partialRequirementIds'] == ([assessment['requirementId']] if expected == 'partial' else [])
-    assert saved['policyVersion'] == 'match-policy-v7' and saved['providerCalls'] == len(calls) == 1
+    assert saved['policyVersion'] == 'match-policy-v9' and saved['providerCalls'] == len(calls) == 1
     with factory() as session:
         trace = session.get(TraceSpanORM, saved['traceRunId'])
         assert trace.output['assessments'][0]['verdict'] == model_verdict

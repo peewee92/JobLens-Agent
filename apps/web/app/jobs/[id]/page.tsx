@@ -26,11 +26,13 @@ import {RemoteStatusPill} from "@/components/status-pill";
 import {ServiceError} from "@/components/service-error";
 import {
   BackendApiError,
+  fetchCurrentProfile,
   fetchJobDetail,
   fetchJobDescriptionObservations,
   fetchMatchReportHistory,
   fetchJobEligibility,
   fetchJobMatchInputReadiness,
+  fetchJobRequirementExtraction,
   fetchLatestJobRequirements,
 } from "@/lib/backend";
 import {
@@ -45,6 +47,7 @@ import {
   requirementImportanceLabel,
   requirementCapabilityLabel,
   jobDescriptionIssue,
+  matchReportSourceReferences,
   requirementReleaseBlockerCopy,
   requirementReleaseLabel,
   requirementTypeLabel,
@@ -123,6 +126,19 @@ export default async function JobDetailPage({
       caught instanceof BackendApiError
         ? userFacingErrorCode(caught.code, "暂时无法读取岗位要求分析结果，请稍后重试。")
         : "暂时无法读取岗位要求分析结果，请稍后重试。";
+  }
+  let reportSources;
+  if (savedResult && !publicDemoEnabled()) {
+    const {report} = savedResult;
+    const [sourceExtraction, sourceProfile] = await Promise.allSettled([
+      extraction?.extractionId === report.extractionId ? extraction :
+        fetchJobRequirementExtraction(id, report.extractionId),
+      report.requirementResults.some(item => item.evidenceIds.length > 0)
+        ? fetchCurrentProfile() : null,
+    ] as const);
+    reportSources = matchReportSourceReferences(report,
+      sourceExtraction.status === "fulfilled" ? sourceExtraction.value : null,
+      sourceProfile.status === "fulfilled" ? sourceProfile.value : null);
   }
   try {
     const inputReadiness = read(fetched[3]);
@@ -369,6 +385,8 @@ export default async function JobDetailPage({
               disabledReason={matchDisabledReason}
               enabled={eligibility !== null && job.userMarkedInactive === false}
               jobId={job.id}
+              sources={reportSources}
+              visibleExtractionId={extraction?.extractionId}
               returnHref={detailHref}
               profileHref={profileWithAgentScope(id, retainedScope ?? [id])}
               compareHref={agentScopeHref(retainedScope ?? [id])}

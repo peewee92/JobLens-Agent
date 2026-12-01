@@ -27,7 +27,7 @@ class _StrictModel(BaseModel):
 
 
 class _EvidenceOutput(_StrictModel):
-    key: str = Field(min_length=1, max_length=120)
+    key: str = Field(min_length=1, max_length=120, description="A unique item key, such as e1 or e2; not an array path.")
     type: EvidenceType
     summary: str = Field(min_length=1, max_length=1000)
     source: str = Field(min_length=1, max_length=255)
@@ -37,7 +37,10 @@ class _EvidenceOutput(_StrictModel):
 class _SkillOutput(_StrictModel):
     name: str = Field(min_length=1, max_length=255)
     level: SkillLevel
-    evidence_keys: list[str] = Field(alias="evidenceKeys", min_length=1)
+    evidence_keys: list[str] = Field(
+        alias="evidenceKeys", min_length=1,
+        description="Copy exact evidence[].key values from this response, not array indexes or paths.",
+    )
 
 
 class _ProfileOutput(_StrictModel):
@@ -297,9 +300,15 @@ class OpenAIProfileExtractor(AbstractProfileExtractor):
         except httpx.HTTPStatusError as error:
             trace_id = _response_trace_id(error.response)
             trace_suffix = f", traceId={trace_id}" if trace_id else ""
+            provider_code = (
+                _groq_error_code(error.response)
+                if error.response.request.url.host == "api.groq.com"
+                else None
+            )
+            code_suffix = f", code={provider_code}" if provider_code else ""
             raise ProfileExtractorFailedError(
                 "OpenAI Profile extractor failed: "
-                f"HTTPStatusError(status={error.response.status_code}{trace_suffix})"
+                f"HTTPStatusError(status={error.response.status_code}{code_suffix}{trace_suffix})"
             ) from error
         except (httpx.HTTPError, json.JSONDecodeError, ValidationError, KeyError) as error:
             raise ProfileExtractorFailedError(
@@ -435,11 +444,32 @@ def _response_trace_id(response: httpx.Response) -> str | None:
     return value.strip()[:128] if isinstance(value, str) and value.strip() else None
 
 
+def _groq_error_code(response: httpx.Response) -> str | None:
+    """Report known codes only; Groq's message or failed generation may contain input."""
+    try:
+        payload = response.json()
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    error = payload.get("error") if isinstance(payload, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    return code if code in ("json_validate_failed", "rate_limit_exceeded", "invalid_api_key") else None
+
+
 _SYSTEM_PROMPT = """You extract a reviewable career Profile proposal from resume text.
 
 Rules:
 - Extract only facts explicitly supported by the resume.
 - Never invent companies, projects, achievements, years, metrics, or skills.
+- Read the entire resume before choosing evidence; the headline and skill list
+  must not crowd out the detailed work and project sections.
+- Return at most 8 evidence items and 8 skills. For each evidence item, cite the
+  shortest sufficient verbatim excerpt, not an entire bullet or paragraph.
+- Prioritize concrete project or work evidence: what the person owned, built,
+  implemented, shipped or validated, and any explicitly stated outcome. When
+  multiple projects are documented, cover distinct projects before repeating
+  facts from one project or adding generic skill-list entries.
+- Keep the original strength of claims: familiarity does not mean proficiency;
+  building part of a system does not imply owning the entire delivery.
 - yearsOfExperience is only an explicitly stated overall professional duration. Do not
   fill it with domain, role or project years, or by subtracting dates. If no unique
   overall duration is stated, use null.
@@ -449,8 +479,11 @@ Rules:
   scopes or qualifiers, quote both separately and flag them for review in warnings;
   do not reconcile them or state a minimum in the headline.
 - Every Evidence item must include evidenceSpan copied verbatim as one contiguous substring from the resume.
-- Every Skill must reference one or more Evidence keys from the same output.
-- Omit unsupported skills instead of guessing.
+- Assign each evidence item a short unique key (e1, e2, …). In skills[].evidenceKeys copy those key values exactly.
+  For example, if evidence[0].key is "e1", use ["e1"], never ["evidence.0"], ["0"], or ["evidence[0]"].
+  Before returning, check that every referenced key appears in evidence[].key.
+- Use the strongest relevant evidence for each skill; never cite an unrelated evidence item.
+  Omit unsupported or redundant skills rather than using up the response on a skill inventory.
 - Do not infer target roles, salary, city, remote preference, or other SearchIntent fields.
 - Use source='resume'.
 - Keep evidence summaries concise and factual.

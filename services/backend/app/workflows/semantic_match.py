@@ -42,11 +42,12 @@ from app.application.semantic_match.models import (
 )
 from app.application.tracing import TraceWrite
 from app.domain.career_context import EvidenceType
+from app.domain.job_requirements import RequirementType
 
 TraceUnitOfWorkFactory = Callable[[], AbstractTraceUnitOfWork]
 
 MATCHER_VERSION = "semantic-match-v2"
-PROMPT_VERSION = "semantic-match-v4"
+PROMPT_VERSION = "semantic-match-v5"
 
 # Only the anchored four-part clause seen in the BOSS regression. The
 # alternative belongs to the language list, not to the three requirements after it.
@@ -72,6 +73,9 @@ _WEB_FRAMEWORK = re.compile(
 )
 _WORK = r"(?:负责|完成|实现|开发|编写|维护|构建|设计)(?:了|过)?\s*"
 _BACKEND_API = r"(?:开发|实现|编写|维护)(?:[、并]维护)?\s*(?:内部|后端|服务端)?\s*(?:REST\s*)?API\b"
+# Two conjunctive Agent responsibilities; never infer one part from the others.
+_AGENT_ORCHESTRATION = re.compile(r"工具调用编排.{0,12}任务规划", re.IGNORECASE)
+_AGENT_RELEASE = re.compile(r"RAG[、,，]\s*Function[ -]?Calling[、,，]\s*多轮对话.{0,32}落地上线", re.IGNORECASE)
 _PRODUCTION_DELIVERY = re.compile(
     r"^项目[:：](?P<name>[^。;；,，\n:：]{1,64})[;；]\s*"
     r"(?P<day>\d{4}-\d{2}-\d{2})\s*(?:独立|主导)交付(?:在)?"
@@ -114,12 +118,30 @@ def _unverified_technical_parts(
     requirement: SemanticRequirementInput, evidence_ids: tuple[str, ...],
 ) -> tuple[str, ...]:
     match = _TECHNICAL_CONJUNCTION.fullmatch(requirement.original_text.strip())
-    if not match:
+    orchestration = requirement.type is RequirementType.RESPONSIBILITY and _AGENT_ORCHESTRATION.search(requirement.original_text)
+    agent_release = requirement.type is RequirementType.RESPONSIBILITY and _AGENT_RELEASE.search(requirement.original_text)
+    if not (match or orchestration or agent_release):
         return ()
     # Neither candidate metadata nor the provider's explanation proves practice.
     # Require an explicit action in the cited evidence itself.
     clauses = tuple(clause for item in requirement.candidates if item.evidence_id in evidence_ids
                     for clause in re.split(r"[。；;！？!?，,\n]", item.summary) if not _NON_PRACTICE.search(clause))
+    def proves(pattern: str) -> bool:
+        return any(re.search(pattern, clause, re.IGNORECASE) for clause in clauses)
+
+    if orchestration:
+        return tuple(label for label, pattern in (
+            ("工具调用编排", _WORK + r"[^。！？]{0,32}(?:工具调用编排|工具编排)"),
+            ("任务规划", _WORK + r"[^。！？]{0,32}任务规划"),
+        ) if not proves(pattern))
+    if agent_release:
+        return tuple(label for label, pattern in (
+            ("RAG", r"\bRAG\b|混合检索|检索增强生成"),
+            ("Function Calling", _WORK + r"[^。！？]{0,32}(?:\bFunction[ -]?Calling\b|函数调用|工具调用)"),
+            ("多轮对话", _WORK + r"[^。！？]{0,32}多轮对话"),
+            ("智能体上线", r"(?:智能体|\bAgent\b)[^。！？]{0,40}上线|上线[^。！？]{0,40}(?:智能体|\bAgent\b)"),
+        ) if not proves(pattern))
+    assert match is not None
     applied_tools = tuple(hit["tools"] for clause in clauses for hit in _PRACTICAL_USE.finditer(clause))
     languages = re.split(r"\s*[、/／]\s*", match["languages"].strip())
     # “如” introduces examples, not an exhaustive whitelist. An explicitly
@@ -129,9 +151,6 @@ def _unverified_technical_parts(
         for language in languages if language
     ) for tools in applied_tools)
     framework_proven = any(_WEB_FRAMEWORK.search(tools) for tools in applied_tools)
-
-    def proves(pattern: str) -> bool:
-        return any(re.search(pattern, clause, re.IGNORECASE) for clause in clauses)
 
     full_stack = proves(_WORK + r"(?:前后端|全栈)(?:开发|功能|应用|系统)")
     frontend = full_stack or proves(_WORK + r"前端(?:开发|页面|组件|交互|功能)")
@@ -308,7 +327,9 @@ class SemanticMatchWorkflow:
             elif cap_proficiency:
                 verdict = SemanticMatchVerdict.PARTIAL
                 reason = "已有引用只能作为相关线索，不能证明岗位要求的熟练程度。"
-            elif verdict is SemanticMatchVerdict.MATCHED:
+            elif verdict is SemanticMatchVerdict.MATCHED or (
+                provider_item.evidence_ids and eligibility_item.type is RequirementType.RESPONSIBILITY
+            ):
                 unverified = _unverified_technical_parts(requirement_input, provider_item.evidence_ids)
                 if unverified:
                     verdict = SemanticMatchVerdict.PARTIAL

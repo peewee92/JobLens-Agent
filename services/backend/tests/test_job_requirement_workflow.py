@@ -242,7 +242,7 @@ def test_fixture_workflow_returns_grounded_requirements_and_trace(
 
     assert proposal.trace_run_id.startswith("run_")
     assert proposal.extractor_version == "requirement-extractor-v42.96"
-    assert proposal.prompt_version == "requirement-extraction-v9"
+    assert proposal.prompt_version == "requirement-extraction-v10"
     assert {item.normalized_capability for item in proposal.requirements} >= {
         "Python",
         "FastAPI",
@@ -3502,6 +3502,37 @@ def test_workflow_does_not_promote_soft_marked_experience_preference(
     assert [(item.importance, item.original_text) for item in proposal.requirements] == [
         (RequirementImportance.PREFERRED, original),
     ]
+
+
+@pytest.mark.parametrize("provider_importance", [
+    RequirementImportance.PREFERRED, RequirementImportance.MUST_HAVE,
+])
+def test_workflow_preserves_preferred_heading_after_experience_repairs(
+    session_factory: sessionmaker[Session], provider_importance: RequirementImportance,
+) -> None:
+    optional = "有容器环境下的部署调试经验"
+    mandatory = "有接口系统的维护与交付经验"
+    description = (
+        f"## 优先条件\n1. {optional};\n"
+        f"## 任职要求\n1. {mandatory};\n"
+        "## 岗位职责\n与团队一起分析业务需求，负责代码审核、验证与上线复盘。"
+    )
+    extractor = StaticRequirementExtractor(*(
+        ProposedJobRequirement(
+            type=RequirementType.EXPERIENCE, original_text=fact,
+            normalized_capability=None, importance=provider_importance,
+            evidence_span=f"1. {fact};", confidence=0.99,
+        )
+        for fact in (optional, mandatory)
+    ))
+    proposal = ExtractJobRequirementsWorkflow(
+        extractor, lambda: SqlAlchemyTraceUnitOfWork(session_factory), personal_skill_proof=True,
+    ).execute(
+        job_id="job_preferred_heading_scope", description=description,
+    )
+    assert {item.original_text: item.importance for item in proposal.requirements} == {
+        optional: RequirementImportance.PREFERRED, mandatory: RequirementImportance.MUST_HAVE,
+    }
 
 
 def test_workflow_keeps_explicit_experience_prefix_when_suffix_is_another_hard_requirement(

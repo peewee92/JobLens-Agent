@@ -6,6 +6,7 @@ import re
 import time
 from collections.abc import Callable, Iterable
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -248,7 +249,25 @@ class OpenAIJobRequirementExtractor(AbstractJobRequirementExtractor):
         schema = _RequirementsOutput.model_json_schema(by_alias=True)
         # Pydantic adds an OpenAPI discriminator. The wire schema only needs
         # the disjoint oneOf types; the local parser still uses the discriminator.
-        schema["properties"]["requirements"]["items"].pop("discriminator", None)
+        items = schema["properties"]["requirements"]["items"]
+        items.pop("discriminator", None)
+        if self._api_style == "chat_completions" and urlsplit(self._base_url).hostname == "api.groq.com":
+            # Groq strict mode supports anyOf. The branches have disjoint type tags,
+            # so accepting either branch is equivalent to requiring exactly one.
+            items["anyOf"] = items.pop("oneOf")
+            # Groq considers every shared enum a possible discriminator, even when
+            # both branches have the same values. Keep type as the sole tag and
+            # express the identical importance constraint as a string pattern.
+            definitions = schema["$defs"]
+            choices = definitions.pop("RequirementImportance")["enum"]
+            importance = {
+                "type": "string",
+                "pattern": "^(" + "|".join(re.escape(choice) for choice in choices) + ")$",
+                "description": "One of: " + ", ".join(choices),
+            }
+            for branch in items["anyOf"]:
+                definition = definitions[branch["$ref"].rsplit("/", 1)[-1]]
+                definition["properties"]["importance"] = importance
         if self._api_style == "responses":
             request_url = f"{self._base_url}/responses"
             request_body = {
@@ -502,11 +521,10 @@ class OpenAIJobRequirementExtractor(AbstractJobRequirementExtractor):
 def _source_candidates(description: str) -> dict[str, str]:
     candidates: dict[str, str] = {}
     for line in description.splitlines():
-        raw = line.strip()
-        if not raw:
-            continue
-        candidate_id = f"S{len(candidates) + 1:04d}"
-        candidates[candidate_id] = raw
+        # OCR can join independent numbered items onto one physical line.
+        for part in re.split(r"[;；](?=\s*\d{1,2}[.、．)）]\s*[^\d\s])", line):
+            if raw := part.strip():
+                candidates[f"S{len(candidates) + 1:04d}"] = raw
     if not candidates:
         raise RequirementExtractorFailedError(
             "Requirement extractor input contains no non-empty source candidates"
@@ -872,9 +890,11 @@ Rules:
 - Extract both explicit job responsibilities/duties/work content and qualifications/requirements. Responsibilities are first-class JobRequirements used by downstream matching and preparation; do not return only qualifications when explicit duties are present.
 - When the Job description presents distinct responsibility/action lines, preserve each materially distinct explicit duty as a separate `responsibility` Requirement when it can be anchored to one source candidate. Do not omit a duty merely because it is not an eligibility qualification, and do not relabel a duty as `skill` only because it mentions a technical capability.
 - Classify importance by the requirement's actual scope. In an explicit requirements/qualifications section, default to must_have unless that exact requirement is softened by optional/preferred/bonus wording.
+- An explicit preferred or bonus section applies to its list items until the next section, even if the individual line does not repeat that qualifier.
 - A softening modifier such as 优先/加分/preferred/optional applies only to the clause it modifies; do not downgrade adjacent hard constraints in the same sentence. If one sentence mixes hard and soft clauses, split them into separate requirements when the input provides separable verbatim spans.
 - A waiver or exception such as 可放宽/可豁免/waived/exception weakens only the threshold or condition it modifies. Do not emit the strict threshold as an independent must_have and do not emit the waiver itself as a separate preferred requirement. When the waiver-bearing wording is contiguous, preserve that affected condition as one non-blocking preferred requirement unless another clause remains explicitly unconditional. For example, a years-of-experience threshold followed by an exceptional-candidate waiver is not an unconditional hard gate.
 - Do not emit more than one Requirement with the same sourceCandidateId and the same exact originalText. One contiguous source fact must not be copied into multiple rows only to attach different types or normalized capabilities.
+- Separate independent requirements when each has its own verbatim clause. For example, "熟练使用 Python,熟悉常见 Web 框架" has two separately anchorable skills; do not hide Python inside a covering constraint.
 - If one contiguous clause mentions multiple capabilities but those capabilities cannot each be copied as distinct verbatim originalText substrings, emit one compound constraint instead of duplicating the full clause for each capability.
 - For alternative or cardinality groups such as "at least N of the following", "at least one of", "one of", "any one", 任意一种, 任意一项, 任一, 其中之一, 满足其一, 至少满足一项, 以下至少一项, or 择一, preserve the mandatory group constraint and must not make every child independently must_have. Emit child capabilities only when each child can be anchored to its own distinct verbatim originalText/source candidate; never duplicate the same full originalText for the parent and its children. When the alternatives form one contiguous block and cannot each be anchored separately, emit exactly one `constraint` Requirement whose originalText covers the whole block, so the group stays a single gate instead of becoming several independent bonuses.
 - A relaxation or waiver of a condition such as 不限/均可/无要求/学历不限/语言不限/not required is never a capability the candidate must hold. When the wording still carries a gate, emit it as one `constraint` Requirement with normalizedCapability null and must_have importance, and never split "语言不限(Java/Go/Python 均可)" into one skill Requirement per listed option. When the wording carries no gate at all, omit it.

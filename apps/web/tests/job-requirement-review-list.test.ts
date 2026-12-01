@@ -17,7 +17,8 @@ function row(id: string, values: Partial<JobRequirement> = {}): JobRequirement {
 
 test("show qualifications before duties and do not label a duty as an application requirement", () => {
   const html = renderToStaticMarkup(createElement(JobRequirementReviewList, {requirements: [
-    row("Build transformations", {type: "responsibility", requirementIndex: 0}),
+    row("duty_1", {type: "responsibility", requirementIndex: 0,
+      originalText: "Build transformations", evidenceSpan: "Build transformations"}),
     row("Tableau", {type: "skill", importance: "preferred", requirementIndex: 1}),
     row("hold US work authorization", {requirementIndex: 2,
       evidenceSpan: "Candidates must live in the United States and hold US work authorization."}),
@@ -27,6 +28,7 @@ test("show qualifications before duties and do not label a duty as an applicatio
   assert.match(html, /<details[^>]*><summary>查看岗位原文依据<\/summary><blockquote>Candidates must live/);
   assert.doesNotMatch(html, /<details[^>]+open/);
   assert.equal(html.match(/Build transformations/g)?.length, 1);
+  assert.match(html, /id="requirement-duty_1"/);
   assert.match(html, /已显示完整的岗位原文依据/);
 });
 

@@ -13,17 +13,17 @@ from app.repositories.sqlalchemy_match_report_repository import SqlAlchemyMatchR
 
 
 class SqlAlchemyCareerAnalysisFacts:
-    def __init__(self, factory, *, readiness):
-        self._factory, self._readiness = factory, readiness
+    def __init__(self, factory, *, readiness_for_session):
+        self._factory, self._readiness_for_session = factory, readiness_for_session
 
     def capture(self, request: AnalysisFactRequest) -> PinnedAnalysisFacts:
-        # Readiness has no external calls. Check identities again inside the snapshot.
-        readiness = tuple(self._readiness.execute(job_id) for job_id in request.selected_job_ids)
-        if any(not item.preparation_inputs_ready for item in readiness):
-            raise AnalysisInputsBlockedError("analysis inputs are not released")
         with self._factory() as session:
             if session.get_bind().dialect.name == "sqlite":
                 session.connection().exec_driver_sql("BEGIN")
+            gate = self._readiness_for_session(session)
+            readiness = tuple(gate.execute(job_id) for job_id in request.selected_job_ids)
+            if any(not item.preparation_inputs_ready for item in readiness):
+                raise AnalysisInputsBlockedError("analysis inputs are not released")
             reasons, context, reports, requirements, jobs = self._read(request, session)
             if reasons:
                 raise AnalysisFactsChangedError("analysis facts changed")
@@ -51,10 +51,11 @@ class SqlAlchemyCareerAnalysisFacts:
                     owned.connection().exec_driver_sql("BEGIN")
                 return self.stale_reasons(request, session=owned)
         reasons = self._read(request, session)[0]
-        # Caller holds the final SQLite write lock: release decisions cannot change
-        # between these read-only gate queries and committing the result.
+        # Use the caller's snapshot for the gate as well. A second connection can
+        # deadlock against a pending SQLite writer while this reader holds a lock.
+        gate = self._readiness_for_session(session)
         for job_id in request.selected_job_ids:
-            ready = self._readiness.execute(job_id)
+            ready = gate.execute(job_id)
             if not ready.preparation_inputs_ready:
                 reasons = (*reasons, f"{job_id}:inputs_not_released")
         return tuple(dict.fromkeys(reasons))

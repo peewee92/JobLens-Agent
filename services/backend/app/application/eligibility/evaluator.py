@@ -83,7 +83,11 @@ def specialty_experience_topic(text: str) -> str | None:
 
 
 def requires_proficiency(text: str) -> bool:
-    return bool(re.match(r"^(?:需要|要求|必须|需)?\s*(?:精通|熟练掌握)\s*[^，。、；;：:]", text.strip()))
+    return bool(re.match(
+        r"^(?:\d+[.、)]\s*)?(?:需要|要求|必须|需)?\s*"
+        r"(?:精通|熟练(?:掌握|使用|运用))\s*[^，。、；;：:]",
+        normalize("NFKC", text).strip(),
+    ))
 
 
 _PRODUCTION_AGENT_MINIMUM = re.compile(

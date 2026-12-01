@@ -1,6 +1,16 @@
 """Actual HTTP/SQLite receipts used by browser transport recovery; no model."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sqlite3
+from threading import Event
+from time import monotonic, sleep
+
+from sqlalchemy import event
+
+from app.repositories.sqlalchemy_career_analysis_facts import SqlAlchemyCareerAnalysisFacts
+
 from .test_career_agent_analysis_snapshot import synthetic_api
-from .test_workspace_feedback_transactions import _setup, _event_count
+from .test_workspace_feedback_transactions import _setup, _event_count, _profiles
 from .test_analysis_update_plan import _dump
 
 
@@ -35,6 +45,62 @@ def test_action_response_loss_exact_replay_and_late_older_progress_does_not_over
     assert client.post(path,json=done).status_code == 200 and _dump(factory) == before
     assert client.post(path,json=start).status_code == 409 and _dump(factory) == before
     assert _event_count(factory,'action_completed') == 1
+
+
+def test_saved_preparation_read_does_not_block_concurrent_action_save(synthetic_api, monkeypatch):
+    client, factory, ids = synthetic_api
+    root, item = _setup(client, factory, ids)
+    action_id = item["actionIds"][0]
+    engine = factory.kw["bind"]
+    reader_has_snapshot, finish_read = Event(), Event()
+    read_facts = SqlAlchemyCareerAnalysisFacts._read
+
+    def pause_after_first_reads(self, request, session):
+        result = read_facts(self, request, session)
+        reader_has_snapshot.set()
+        assert finish_read.wait(timeout=5)
+        return result
+
+    monkeypatch.setattr(SqlAlchemyCareerAnalysisFacts, "_read", pause_after_first_reads)
+
+    @event.listens_for(engine, "checkout")
+    def shorten_busy_wait(connection, _record, _proxy):
+        connection.execute("PRAGMA busy_timeout=1500").close()
+
+    def save_action():
+        return client.post(f"{root}/actions/{action_id}/status", json={
+            "actorId": "local-user", "expectedStatus": "todo", "newStatus": "in_progress",
+        })
+
+    # A pending rollback-journal commit blocks new readers, not the existing snapshot.
+    # Confirm the writer is really pending before letting preparation continue.
+    database = Path(engine.url.database)
+    probe = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            reading = pool.submit(client.get, f"{root}/preparation")
+            try:
+                assert reader_has_snapshot.wait(timeout=5)
+                writing = pool.submit(save_action)
+                deadline = monotonic() + 3
+                while monotonic() < deadline:
+                    try:
+                        probe.execute("SELECT 1 FROM execution_action_items LIMIT 1").close()
+                    except sqlite3.OperationalError as exc:
+                        assert exc.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                        break
+                    sleep(0.01)
+                else:
+                    raise AssertionError("action save never reached the pending commit")
+            finally:
+                finish_read.set()
+            saved = writing.result(timeout=5)
+            assert saved.status_code == 200, saved.text
+            assert saved.json()["status"] == "in_progress"
+            assert reading.result(timeout=5).status_code == 200
+    finally:
+        probe.close()
+    assert _profiles(factory) == 1
 
 
 def test_linked_workspace_confirmed_fact_uses_saved_analysis_update_not_legacy_rematch(synthetic_api):

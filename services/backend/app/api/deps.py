@@ -1,5 +1,6 @@
 """FastAPI dependency providers (Dependency Injection)."""
 from collections.abc import Callable, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi import Depends
@@ -819,12 +820,27 @@ def get_execution_action_repository() -> SqlAlchemyExecutionActionRepository:
     return SqlAlchemyExecutionActionRepository(session_factory())
 
 
-def get_career_analysis_facts(
-    match_inputs: GetMatchInputReadinessUseCase = Depends(get_match_input_readiness_use_case),
-):
+def get_career_analysis_facts():
     from app.repositories.sqlalchemy_career_analysis_facts import SqlAlchemyCareerAnalysisFacts
-    return SqlAlchemyCareerAnalysisFacts(session_factory(),
-        readiness=GetJobPreparationReadinessUseCase(match_inputs=match_inputs))
+
+    def readiness_for_session(session):
+        @contextmanager
+        def borrowed():
+            yield session
+
+        match_inputs = get_match_input_readiness_use_case(
+            career_context=GetCareerContextReleaseReadinessUseCase(
+                SqlAlchemyCareerContextQueryRepository(borrowed)),
+            job_requirements=get_mvp_job_requirement_release_readiness_use_case(
+                jobs=SqlAlchemyJobQueryRepository(borrowed),
+                requirements=SqlAlchemyJobRequirementQueryRepository(borrowed),
+                reviews=SqlAlchemyRequirementReviewQueryRepository(borrowed),
+                traces=SqlAlchemyJobRequirementReleaseQueryRepository(borrowed),
+            ),
+        )
+        return GetJobPreparationReadinessUseCase(match_inputs=match_inputs)
+
+    return SqlAlchemyCareerAnalysisFacts(session_factory(), readiness_for_session=readiness_for_session)
 
 
 def get_workspace_saved_preparation(facts=Depends(get_career_analysis_facts)):
@@ -1249,10 +1265,8 @@ def get_career_agent_hitl_service(
     ),
 ) -> CareerAgentHitlService:
     from app.application.saved_career_analysis import BuildSavedCareerAnalysisUseCase
-    from app.repositories.sqlalchemy_career_analysis_facts import SqlAlchemyCareerAnalysisFacts
     analysis = BuildSavedCareerAnalysisUseCase(
-        facts=SqlAlchemyCareerAnalysisFacts(session_factory(),
-            readiness=GetJobPreparationReadinessUseCase(match_inputs=match_inputs)),
+        facts=get_career_analysis_facts(),
         gaps=target_cohort_gaps, preparation=job_preparation)
     settings = get_settings()
     context_builder = CareerAgentContextBuilder(career_context=career_context, jobs=jobs)

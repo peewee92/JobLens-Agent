@@ -143,9 +143,30 @@ def test_openai_semantic_matcher_requires_configuration() -> None:
         matcher.match(_requirements())
 
 
+@pytest.mark.parametrize(("thinking", "effort"), [(None, "none"), (False, "none"), (True, "default")])
+def test_groq_qwen_reserves_the_authorized_completion_budget_for_assessments(thinking, effort):
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["reasoning_effort"] == effort
+        assert "enable_thinking" not in body
+        assert body["max_completion_tokens"] == 1536
+        result = {"assessments": [{"requirementId": "R01", "verdict": "partial", "evidenceIds": ["E01"], "reason": "related"}]}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(result)}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        matcher = OpenAISemanticMatcher(
+            api_key="test-key", model="qwen/qwen3.8-27b", base_url="https://api.groq.com/openai/v1",
+            api_style="chat_completions", enable_thinking=thinking, max_completion_tokens=1536, client=client,
+        )
+        matcher.match(_requirements())
+
+
 def test_model_cannot_use_another_requirements_short_evidence_reference() -> None:
     first, = _requirements()
-    second = replace(first, requirement_id="req_next", requirement_index=1)
+    second = replace(
+        first, requirement_id="req_next", requirement_index=1,
+        candidates=(replace(first.candidates[0], evidence_id="ev_another"),),
+    )
 
     def handler(request: httpx.Request) -> httpx.Response:
         sent = json.loads(json.loads(request.content)["messages"][1]["content"])["requirements"]
@@ -160,6 +181,26 @@ def test_model_cannot_use_another_requirements_short_evidence_reference() -> Non
         matcher = OpenAISemanticMatcher(api_key="test-key", model="test-model", api_style="chat_completions", client=client)
         with pytest.raises(InvalidSemanticMatcherOutputError, match="unknown request reference"):
             matcher.match((first, second))
+
+
+def test_same_evidence_has_one_label_when_authorized_for_multiple_requirements() -> None:
+    first, = _requirements()
+    second = replace(first, requirement_id="req_next", requirement_index=1)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent = json.loads(json.loads(request.content)["messages"][1]["content"])["requirements"]
+        assert [row["candidates"][0]["evidenceId"] for row in sent] == ["E01", "E01"]
+        answer = {"assessments": [
+            {"requirementId": row["requirementId"], "verdict": "partial", "evidenceIds": ["E01"], "reason": "related"}
+            for row in sent
+        ]}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        matcher = OpenAISemanticMatcher(api_key="test-key", model="test-model", api_style="chat_completions", client=client)
+        result = matcher.match((first, second))
+    assert [item.requirement_id for item in result.output.assessments] == ["req_mcp", "req_next"]
+    assert [item.evidence_ids for item in result.output.assessments] == [("ev_tools",), ("ev_tools",)]
 
 
 def test_openai_semantic_matcher_maps_invalid_json_to_provider_failure() -> None:

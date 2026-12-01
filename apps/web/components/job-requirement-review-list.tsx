@@ -2,6 +2,7 @@ import React from "react";
 import type {JobRequirement} from "@/lib/contracts";
 import {
   requirementCapabilityLabel,
+  requirementCardId,
   requirementImportanceLabel,
   requirementTypeLabel,
   sortJobRequirements,
@@ -10,7 +11,7 @@ import {
 function RequirementCard({requirement}: {requirement: JobRequirement}) {
   const responsibility = requirement.type === "responsibility";
   return (
-    <article className="requirement-card">
+    <article className="requirement-card" id={requirementCardId(requirement.id)} tabIndex={-1}>
       {!responsibility ? (
         <div className="tags">
           <span className={`tag importance-${requirement.importance}`}>

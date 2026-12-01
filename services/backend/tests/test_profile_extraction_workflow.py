@@ -87,7 +87,7 @@ def test_success_returns_proposal_and_writes_sanitized_trace(
         assert trace is not None
         assert trace.capability == "profile_extraction"
         assert trace.version == "profile-extractor-v2"
-        assert trace.prompt_version == "profile-proposal-v2"
+        assert trace.prompt_version == "profile-proposal-v5"
         assert trace.model == "fixture-profile-extractor-v2"
         assert trace.error is None
         assert trace.output["headline"] == proposal.headline

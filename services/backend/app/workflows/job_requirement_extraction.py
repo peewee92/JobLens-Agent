@@ -51,7 +51,7 @@ from app.application.tracing import TraceWrite
 TraceUnitOfWorkFactory = Callable[[], AbstractTraceUnitOfWork]
 
 EXTRACTOR_VERSION = "requirement-extractor-v42.96"
-PROMPT_VERSION = "requirement-extraction-v9"
+PROMPT_VERSION = "requirement-extraction-v10"
 PERSONAL_EXTRACTOR_VERSION = f"{EXTRACTOR_VERSION}+{PERSONAL_SKILL_POLICY}+{PERSONAL_OPTIONAL_SKILL_POLICY}+{PERSONAL_QUALIFICATIONS_POLICY}"
 
 
