@@ -18,6 +18,7 @@ from app.application.job_imports.errors import (
     JobNormalizationError,
 )
 from app.application.job_imports.models import (
+    BOSS_UNKNOWN_COMPANY,
     AdaptedCollectorJob,
     AdaptedCollectorReport,
     ImportIssue,
@@ -27,6 +28,14 @@ from app.application.job_imports.models import (
 from app.domain.jobs import RemoteConfidence, RemoteStatus
 
 SOURCE_NAME = "boss"
+_REMOTE_INTERVIEW = re.compile(r"远程\s*(?:视频\s*)?面试|\bremote\s+interview\b", re.I)
+_REMOTE_WORK = re.compile(
+    r"(?:可|支持|接受)(?:全)?远程|(?:全国|全|纯|完全)远程|100%\s*远程"
+    r"|远程(?:办公|工作|协作|岗位)|(?:居家|在家|异地|线上)办公|可居家|不限地点"
+    r"|全国(?:可)?办公|\b(?:remote\s+(?:work|job|only)|fully\s+remote|work\s+from\s+home|wfh)\b",
+    re.I,
+)
+_REMOTE_AREA = re.compile(r"^(全国|不限地点|工作地点不限|线上|远程)(?:[·\-\s].*)?$")
 
 
 def _normalize_short_text(
@@ -108,6 +117,23 @@ def _normalize_remote_status(
     return RemoteStatus.UNKNOWN
 
 
+def _has_only_remote_interview_evidence(record: AdaptedCollectorJob, area: str | None) -> bool:
+    evidence = record.source_raw.get("remoteEvidence")
+    if not isinstance(evidence, list) or not evidence or any(
+        source not in ("title", "rawText") for source in evidence
+    ):
+        return False
+    if _REMOTE_AREA.fullmatch(area or ""):
+        return False
+    job = record.job
+    texts = {"title": job.title, "rawText": job.raw_text}
+    marked_text = " ".join(texts[source] or "" for source in evidence)
+    if not _REMOTE_INTERVIEW.search(marked_text):
+        return False
+    all_text = " ".join(value or "" for value in (*texts.values(), job.description, job.detail_text))
+    return not _REMOTE_WORK.search(_REMOTE_INTERVIEW.sub(" ", all_text))
+
+
 def normalize_adapted_job(record: AdaptedCollectorJob) -> NormalizedJobInput:
     """Convert one version-specific job into the stable internal import shape."""
 
@@ -115,11 +141,8 @@ def normalize_adapted_job(record: AdaptedCollectorJob) -> NormalizedJobInput:
     title = _normalize_short_text(
         job.title, field="title", max_length=255, required=True
     )
-    company = _normalize_short_text(
-        job.company, field="company", max_length=255, required=True
-    )
+    company = _normalize_short_text(job.company, field="company", max_length=255)
     assert title is not None
-    assert company is not None
 
     source_url = job.url.strip()
     if len(source_url) > 2048:
@@ -151,6 +174,10 @@ def normalize_adapted_job(record: AdaptedCollectorJob) -> NormalizedJobInput:
             "source_job_id_too_long",
             "source job ID exceeds maximum length 255",
         )
+    if company is None:
+        if url_source_job_id is None:
+            raise JobNormalizationError("missing_company", "company or a BOSS job detail URL is required")
+        company = BOSS_UNKNOWN_COMPANY
 
     area = _normalize_short_text(job.area, field="area", max_length=255)
     experience = _normalize_short_text(
@@ -193,6 +220,11 @@ def normalize_adapted_job(record: AdaptedCollectorJob) -> NormalizedJobInput:
     except CanonicalIdentityError as error:
         raise JobNormalizationError("canonical_identity_error", str(error)) from error
 
+    remote_status = _normalize_remote_status(job.remote_status, job.remote_matched)
+    remote_confidence = job.remote_confidence or RemoteConfidence.LOW
+    if remote_status is RemoteStatus.CONFIRMED and _has_only_remote_interview_evidence(record, area):
+        remote_status, remote_confidence = RemoteStatus.UNKNOWN, RemoteConfidence.LOW
+
     return NormalizedJobInput(
         source=SOURCE_NAME,
         source_version=record.source_version,
@@ -211,10 +243,8 @@ def normalize_adapted_job(record: AdaptedCollectorJob) -> NormalizedJobInput:
         education=education,
         description=_normalize_description(job.description),
         skills=_normalize_skills(job.skills),
-        remote_status=_normalize_remote_status(
-            job.remote_status, job.remote_matched
-        ),
-        remote_confidence=job.remote_confidence or RemoteConfidence.LOW,
+        remote_status=remote_status,
+        remote_confidence=remote_confidence,
         collected_at=collected_at,
         first_seen_at=first_seen_at,
         last_seen_at=last_seen_at,

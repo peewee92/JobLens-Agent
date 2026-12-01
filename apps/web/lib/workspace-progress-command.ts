@@ -50,10 +50,11 @@ export async function sendProgressCommand(store: CommandStorage, c: ProgressComm
     }
     throw new Error(workspaceCommandError(payload,'保存结果未确认，请先刷新核对，再重试原请求。'));
   }
-  const matches = (value: unknown): value is {workspaceId: string; actorId?: string; actionId?: string} =>
+  const matches = (value: unknown): value is {workspaceId: string; actorId?: string; actionId?: string; status?: string} =>
     typeof value === 'object' && value !== null && 'workspaceId' in value && value.workspaceId === c.workspaceId;
   if (c.slot === 'create-actions' ? !Array.isArray(payload) || !payload.every(matches)
-    : !matches(payload) || (c.slot === 'status' && payload.actorId !== c.body.actorId) || (c.slot.startsWith('action:') && payload.actionId !== c.slot.slice(7))) {
+    : !matches(payload) || (c.slot === 'status' && payload.actorId !== c.body.actorId)
+      || (c.slot.startsWith('action:') && (payload.actionId !== c.slot.slice(7) || payload.status !== c.body.newStatus))) {
     throw new Error('返回结果的身份无法核对；原请求保留，请先刷新查询服务端。');
   }
   clearProgressCommand(store,c);

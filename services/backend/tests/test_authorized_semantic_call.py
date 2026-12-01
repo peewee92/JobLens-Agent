@@ -219,6 +219,95 @@ def test_unknown_model_reference_cannot_be_saved(authorized_match, field, value)
     assert c.get(f'/api/v1/jobs/{job}/match-reports').json()['count'] == 0
 
 
+def test_compound_overclaim_is_saved_only_as_partial(authorized_match):
+    from .test_semantic_match_workflow import _COMBINED_TECH_CLAUSE, _PYTHON_API
+
+    c, _factory, _other_job, calls, state, ok = authorized_match
+    changed = c.put('/api/v1/profile', json={
+        "expectedVersion": 2, "headline": "合成后端工程师", "yearsOfExperience": 2, "skills": [],
+        "evidence": [{"key": "python", "type": "project", "summary": _PYTHON_API, "source": "合成验收"}],
+    })
+    assert changed.status_code == 200, changed.text
+    job = prepare_job(c, "任职要求：\n" + _COMBINED_TECH_CLAUSE)
+    path = f'/api/v1/jobs/{job}'
+
+    def overclaim(request):
+        body = ok(request).json()
+        content = body['output'][0]['content'][0]
+        output = json.loads(content['text'])
+        assert len(output['assessments']) == 1
+        output['assessments'][0].update(verdict='matched', reason='只凭 Python 和 Flask 判整条满足。')
+        content['text'] = json.dumps(output)
+        return httpx.Response(200, json=body)
+
+    state['handler'] = overclaim
+    receipt = c.post(path + '/semantic-calls', json=payload(c, job)).json()
+    assert receipt['status'] == 'completed', receipt
+    history = c.get(path + '/match-reports')
+    assert history.status_code == 200, history.text
+    saved_item, = history.json()['items']
+    assert saved_item['reportId'] == receipt['reportId'] and saved_item['isCurrent']
+    saved = saved_item['report']
+    assessment, = saved['requirementResults']
+    assert assessment['semanticVerdict'] == 'partial'
+    assert assessment['evidenceIds'] == [changed.json()['evidence'][0]['id']]
+    assert '尚不能核实前端开发、数据结构、算法' in assessment['reason']
+    assert saved['matchedRequirementIds'] == []
+    assert saved['partialRequirementIds'] == [assessment['requirementId']]
+    assert len(calls) == 1  # One intercepted request, never a real provider call.
+
+
+@pytest.mark.parametrize(('model_verdict', 'expected'), [
+    ('matched', 'partial'), ('partial', 'partial'), ('not_matched', 'not_matched'),
+])
+def test_specialty_years_show_only_verified_scope_in_saved_report(authorized_match, model_verdict, expected):
+    from app.db.models import TraceSpanORM
+
+    c, factory, _, calls, state, ok = authorized_match
+    changed = c.put('/api/v1/profile', json={
+        'expectedVersion': 2, 'headline': '合成后端工程师', 'yearsOfExperience': 8, 'skills': [],
+        'evidence': [{'key': 'python', 'type': 'project', 'summary': '使用 Python 开发并维护服务。',
+                      'source': '合成验收'}],
+    })
+    assert changed.status_code == 200, changed.text
+    job = prepare_job(c, '本岗位向内部平台团队汇报，团队在上海办公室每周交流项目进度。\n'
+                         '任职要求：\n必须具备至少3年 Python 开发经验。')
+    path = f'/api/v1/jobs/{job}'
+
+    def overclaim(request):
+        body = ok(request).json()
+        content = body['output'][0]['content'][0]
+        output = json.loads(content['text'])
+        row, = output['assessments']
+        row.update(verdict=model_verdict, reason='模型擅自判定 Python 开发年限。')
+        if model_verdict == 'not_matched':
+            row['evidenceIds'] = []
+        content['text'] = json.dumps(output)
+        return httpx.Response(200, json=body)
+
+    state['handler'] = overclaim
+    command = payload(c, job)
+    assert calls == []
+    receipt = c.post(path + '/semantic-calls', json=command).json()
+    assert receipt['status'] == 'completed', receipt
+    assert c.get(path + '/semantic-calls/match-one').json() == receipt
+    saved_item, = c.get(path + '/match-reports').json()['items']
+    assert saved_item['reportId'] == receipt['reportId'] and saved_item['isCurrent']
+    saved = saved_item['report']
+    assessment, = saved['requirementResults']
+    assert assessment['semanticVerdict'] == expected
+    assert assessment['eligibilityStatus'] == 'conditional'
+    assert assessment['evidenceIds'] == ([changed.json()['evidence'][0]['id']] if expected == 'partial' else [])
+    assert '专项' in assessment['reason'] and '年限' in assessment['reason']
+    assert '擅自' not in assessment['reason']
+    assert saved['matchedRequirementIds'] == [] and saved['strengths'] == []
+    assert saved['partialRequirementIds'] == ([assessment['requirementId']] if expected == 'partial' else [])
+    assert saved['policyVersion'] == 'match-policy-v7' and saved['providerCalls'] == len(calls) == 1
+    with factory() as session:
+        trace = session.get(TraceSpanORM, saved['traceRunId'])
+        assert trace.output['assessments'][0]['verdict'] == model_verdict
+
+
 def test_plan_is_read_only_and_missing_job_is_clear(authorized_match):
     c, f, job, calls, _, _ = authorized_match
     payload(c, job)
@@ -255,3 +344,84 @@ def test_oversized_actual_model_payload_blocks_without_truncation_or_dispatch(au
     response = c.post(f'/api/v1/jobs/{job}/semantic-calls', json={
         'actionId':'oversize', 'planDigest':plan['planDigest'], 'confirmed':True, 'maxProviderCalls':1})
     assert response.status_code == 409 and calls == []
+
+
+@pytest.mark.parametrize('third', [
+    'valid', 'duplicate', 'pilot', 'old', 'participant', 'missing-capability',
+    'missing-date', 'cross-project', 'not-cited', 'no-evidence', 'negative-model',
+])
+def test_production_agent_minimum_requires_three_distinct_recent_cited_deliveries(
+    authorized_match, third,
+):
+    from datetime import date, timedelta
+
+    c, _, _, calls, state, ok = authorized_match
+    recent = date.today() - timedelta(days=45)
+    capabilities = '实现工具调用、多步推理和状态管理'
+    summary = lambda name, when=recent: (
+        f'项目：{name}；{when}主导交付生产运行的智能体，{capabilities}。'
+    )
+    summaries = [summary('云纸'), summary('星桥')]
+    third_summary = {
+        'valid': summary('松岛'),
+        'duplicate': summary('云纸') + '补充了生产告警。',
+        'pilot': summary('松岛').replace('生产运行', '仅试点，未投入生产'),
+        'old': summary('松岛', recent - timedelta(days=900)),
+        'participant': summary('松岛').replace('主导交付', '仅参与测试'),
+        'missing-capability': summary('松岛').replace('和状态管理', '，未做状态管理'),
+        'missing-date': summary('松岛').replace(str(recent), ''),
+        'cross-project': summary('松岛').replace(capabilities, '实现工具调用；另一个项目实现多步推理和状态管理'),
+        'not-cited': summary('松岛'),
+        'negative-model': summary('松岛').replace('生产运行', '仅试点，未投入生产'),
+    }
+    if third != 'no-evidence':
+        summaries.append(third_summary[third])
+    else:
+        summaries = ['校订城市年鉴的标点并维护索引。']
+    evidence = [dict(key=f'fixture-{i}', type='project', summary=s, source='合成验收')
+                for i, s in enumerate(summaries)]
+    assert c.put('/api/v1/profile', json=dict(expectedVersion=2, headline='合成验收',
+        yearsOfExperience=8, skills=[], evidence=evidence)).status_code == 200
+    job = prepare_job(c, '任职要求：\n最近两年内独立或主导交付至少三个在生产环境运行的'
+                         '智能体项目（包含工具调用、多步推理和状态管理）。')
+    path = f'/api/v1/jobs/{job}'
+    if third == 'no-evidence':
+        plan = c.get(path + '/semantic-call-plan').json()
+        assert not plan['available'] and plan['blockerCode'] == 'semantic_model_not_needed'
+        assert calls == []
+        return
+
+    def overclaim(request):
+        body = ok(request).json()
+        content = body['output'][0]['content'][0]
+        output = json.loads(content['text'])
+        sent = json.loads(json.loads(request.content)['input'][1]['content'][0]['text'])
+        req, = sent['requirements']
+        row, = output['assessments']
+        cited = [item['evidenceId'] for item in req['candidates']
+                 if third != 'not-cited' or '松岛' not in item['summary']]
+        assert len(req['candidates']) == 3 and len(cited) == (2 if third == 'not-cited' else 3)
+        row.update(verdict='not_matched' if third == 'negative-model' else 'matched',
+                   evidenceIds=[] if third == 'negative-model' else cited,
+                   reason='模型直接宣称候选人没有做过或已经达标。')
+        content['text'] = json.dumps(output)
+        return httpx.Response(200, json=body)
+
+    state['handler'] = overclaim
+    command = payload(c, job)
+    assert calls == []
+    receipt = c.post(path + '/semantic-calls', json=command).json()
+    assert receipt['status'] == 'completed', receipt
+    assert c.get(path + '/semantic-calls/match-one').json() == receipt
+    assert c.post(path + '/semantic-calls', json=command).json() == receipt
+    item, = c.get(path + '/match-reports').json()['items']
+    report = item['report']
+    result, = report['requirementResults']
+    assert result['semanticVerdict'] == (
+        'matched' if third == 'valid' else 'not_matched' if third == 'negative-model' else 'partial')
+    assert result['eligibilityStatus'] == 'conditional'
+    assert bool(report['matchedRequirementIds']) == (third == 'valid')
+    if third != 'valid':
+        assert '不能' in result['reason'] and '模型直接' not in result['reason']
+        assert not report['strengths']
+    assert len(calls) == 1

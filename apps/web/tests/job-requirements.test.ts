@@ -130,5 +130,7 @@ test("a long partial collector capture still requires refreshing the full postin
   assert.equal(jobDescriptionIssue(description, capture), shortJobDescriptionGuidance);
   assert.equal(jobDescriptionIssue(description, {...capture, requirementReviewEligible: null}), shortJobDescriptionGuidance);
   assert.equal(jobDescriptionIssue(description, {...capture, requirementReviewEligible: true}), null);
+  assert.equal(jobDescriptionIssue(description, {sourceVersion: "1.6.4", requirementReviewEligible: null}), shortJobDescriptionGuidance);
+  assert.equal(jobDescriptionIssue(description, {sourceVersion: "1.6.4", requirementReviewEligible: true}), null);
   assert.equal(jobDescriptionIssue(description, {sourceVersion: null, requirementReviewEligible: null}), null);
 });

@@ -5,8 +5,15 @@ import type {ApplicationExecutionAction} from '@/lib/contracts';
 const nextStatus: Record<string,{status:string;label:string}|undefined> = {
   todo:{status:'in_progress',label:'开始行动'}, in_progress:{status:'done',label:'标记完成'},
 };
-function ActionStatus({workspaceId,actorId,action}: {workspaceId:string;actorId:string;action:ApplicationExecutionAction}) {
-  const request = useProgressRequest(workspaceId,`action:${action.actionId}`);
+type OnActionSaved = (actionId: string, previous: string, status: string) => void;
+function ActionStatus({workspaceId,actorId,action,onActionSaved}: {
+  workspaceId:string;actorId:string;action:ApplicationExecutionAction;onActionSaved?:OnActionSaved
+}) {
+  const request = useProgressRequest(workspaceId,`action:${action.actionId}`, onActionSaved
+    ? ({expectedStatus,newStatus}) => {
+        if (expectedStatus && newStatus) onActionSaved(action.actionId,expectedStatus,newStatus);
+      }
+    : undefined);
   const transition = nextStatus[action.status];
   return <>{request.recovery}{transition && <div className="actions" style={{marginTop:8}}>
     <button className="button-secondary" disabled={request.disabled} onClick={() => void request.send({actorId,expectedStatus:action.status,newStatus:transition.status})}>
@@ -19,6 +26,8 @@ function CreateActions({workspaceId,actorId,showButton}: {workspaceId:string;act
     onClick={() => void request.send({actorId,idempotencyKey:`web-study-actions-${workspaceId}`})}>
     {request.busy ? '正在建立…' : '把学习清单建立为行动'}</button></div>}</>;
 }
-export function ApplicationActionControls({workspaceId,actorId,actions}: {workspaceId:string;actorId:string;actions:ApplicationExecutionAction[]}) {
-  return <><CreateActions workspaceId={workspaceId} actorId={actorId} showButton={!actions.length} />{actions.map(action => <ActionStatus key={action.actionId} workspaceId={workspaceId} actorId={actorId} action={action} />)}</>;
+export function ApplicationActionControls({workspaceId,actorId,actions,onActionSaved}: {
+  workspaceId:string;actorId:string;actions:ApplicationExecutionAction[];onActionSaved?:OnActionSaved
+}) {
+  return <><CreateActions workspaceId={workspaceId} actorId={actorId} showButton={!actions.length} />{actions.map(action => <ActionStatus key={action.actionId} workspaceId={workspaceId} actorId={actorId} action={action} onActionSaved={onActionSaved} />)}</>;
 }

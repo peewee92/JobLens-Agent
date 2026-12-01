@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.domain.jobs import RemoteConfidence, RemoteStatus
 
+BOSS_UNKNOWN_COMPANY = "公司未采到"
+
 
 class CollectorReportEnvelope(BaseModel):
     """Versioned report envelope emitted by the browser Collector.

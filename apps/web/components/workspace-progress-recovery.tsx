@@ -6,10 +6,13 @@ import {actionStatusLabels} from '@/lib/application-actions';
 const statusLabel = (s: string | undefined, fallback: string) => s ? workspaceStatusLabels[s] ?? actionStatusLabels[s] ?? '状态待核实' : fallback;
 import {readProgressCommand, progressRaw, discardProgressRaw, sendProgressCommand, type ProgressCommand} from '@/lib/workspace-progress-command';
 
-export function useProgressRequest(workspaceId: string, slot: string) {
+export function useProgressRequest(workspaceId: string, slot: string, onSaved?: (body: ProgressCommand["body"]) => void) {
   const router = useRouter();
   const inFlight = useRef(false);
   const [refreshing, startTransition] = useTransition();
+  // An action with a correlated receipt already has a safe status for the next
+  // command. A delayed server refresh must not keep that action in a sending state.
+  const awaitingRefresh = refreshing && !onSaved;
   const [saved, setSaved] = useState(false);
   const [ready,setReady] = useState(false), [busy,setBusy] = useState(false);
   const [original,setOriginal] = useState<ProgressCommand|null>(null), [error,setError] = useState<string|null>(null);
@@ -21,11 +24,13 @@ export function useProgressRequest(workspaceId: string, slot: string) {
   };
   useEffect(() => { load(); window.addEventListener('storage',load); return () => window.removeEventListener('storage',load); },[workspaceId,slot]);
   async function send(body: ProgressCommand['body'], retry?: ProgressCommand) {
-    if (inFlight.current || refreshing) return;
+    if (inFlight.current || awaitingRefresh) return;
     inFlight.current = true;
     setBusy(true); setError(null); setReviewed(false); setSaved(false);
     try {
-      await sendProgressCommand(window.localStorage,retry ?? {version:1,workspaceId,slot,commandId:crypto.randomUUID(),body});
+      const command = retry ?? {version:1 as const,workspaceId,slot,commandId:crypto.randomUUID(),body};
+      await sendProgressCommand(window.localStorage,command);
+      onSaved?.(command.body);
       setSaved(true);
       startTransition(() => router.refresh());
     } catch(e) { setError(e instanceof Error ? e.message : '保存结果未确认，请刷新核对后重试原请求。'); }
@@ -46,5 +51,5 @@ export function useProgressRequest(workspaceId: string, slot: string) {
     {saved && <p role="status" className="muted-copy">{refreshing ? "已保存，正在更新进度…" : "进度已保存。"}</p>}
     {error && <p role="alert" className="error-copy">{error}</p>}
   </>;
-  return {send, busy: busy || refreshing, disabled:!ready || busy || refreshing || broken || !!original,recovery};
+  return {send, busy: busy || awaitingRefresh, disabled:!ready || busy || awaitingRefresh || broken || !!original,recovery};
 }

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ from app.application.evidence_retrieval import (
     JobEvidenceRetrievalResult,
     RequirementEvidenceCandidates,
 )
+from app.application.match_report import build_match_report
 from app.application.ports.semantic_matcher import AbstractSemanticMatcher
 from app.application.semantic_match import (
     InvalidSemanticMatcherOutputError,
@@ -252,9 +254,7 @@ def test_deterministic_matched_requirement_bypasses_provider_and_trace(
 
 
 def test_preference_context_survives_semantic_workflow_and_report_builder(session_factory) -> None:
-    from dataclasses import replace
     from app.application.search_preferences import evaluate_search_preferences, preference_input_fingerprint
-    from app.application.match_report import build_match_report
     from .test_eligibility_gate import _intent, _job
     intent, job = _intent(remote_accepted=True), _job()
     eligibility = replace(
@@ -281,8 +281,6 @@ def test_preference_context_survives_semantic_workflow_and_report_builder(sessio
     ("熟悉 Python/Java 至少一种编程语言", SemanticMatchVerdict.MATCHED),
 ])
 def test_boss_project_usage_does_not_prove_expert_level(session_factory, clause, expected):
-    from dataclasses import replace
-
     eligible = _eligibility(status=RequirementFitStatus.CONDITIONAL, overall=EligibilityDecision.CONDITIONAL)
     eligible = replace(eligible, requirements=(replace(eligible.requirements[0],
         original_text=clause, normalized_capability="Python/C++/Rust"),))
@@ -310,3 +308,75 @@ def test_boss_project_usage_does_not_prove_expert_level(session_factory, clause,
         assert "不能证明" in assessment.reason
     else:
         assert assessment.reason == "项目材料中明确用过 Python。"
+
+
+_COMBINED_TECH_CLAUSE = (
+    "掌握至少一门编程语言，如 Python、Java，熟悉 Web 开发框架，"
+    "能进行前后端开发，具备数据结构与算法基础。"
+)
+_PYTHON_API = "使用 Python 和 Flask 开发并维护内部 REST API。"
+_OTHER_FACTS = "实现前端页面和交互；实现数据结构和算法。"
+
+
+@pytest.mark.parametrize("clause,summaries,cited,missing", [
+    pytest.param(_COMBINED_TECH_CLAUSE, (_PYTHON_API, _OTHER_FACTS), (0,),
+                 ("前端开发", "数据结构", "算法"), id="partial-and-uncited"),
+    pytest.param(_COMBINED_TECH_CLAUSE, (_PYTHON_API + "没有实现前后端开发和算法；数据结构仅培训。",),
+                 (0,), ("前端开发", "数据结构", "算法"), id="negated"),
+    pytest.param(_COMBINED_TECH_CLAUSE, (_PYTHON_API + "技能：前端开发、数据结构、算法。",),
+                 (0,), ("前端开发", "数据结构", "算法"), id="skill-list-only"),
+    pytest.param(_COMBINED_TECH_CLAUSE, (_PYTHON_API + "完成前端页面；实现数据结构。",),
+                 (0,), ("算法",), id="data-structure-does-not-prove-algorithm"),
+    pytest.param(_COMBINED_TECH_CLAUSE, ("负责前后端开发；实现数据结构和算法。",),
+                 (0,), ("编程语言", "Web 开发框架"), id="missing-language-and-framework"),
+    pytest.param(_COMBINED_TECH_CLAUSE, (_PYTHON_API, _OTHER_FACTS), (0, 1), (), id="all-cited"),
+    pytest.param(_COMBINED_TECH_CLAUSE,
+                 ("使用 Ruby 编程语言和 Web 开发框架构建服务；负责全栈开发；实现数据结构和算法。",),
+                 (0,), (), id="language-examples-are-not-exhaustive"),
+    pytest.param("掌握至少一门编程语言：Python 或 Java。", (_PYTHON_API,), (0,), (), id="language-or"),
+])
+def test_compound_technical_requirement_only_matches_if_citations_cover_all_parts(
+    session_factory, clause, summaries, cited, missing,
+):
+    eligible = _eligibility(status=RequirementFitStatus.CONDITIONAL, overall=EligibilityDecision.CONDITIONAL)
+    requirement = replace(eligible.requirements[0], type=RequirementType.CONSTRAINT,
+                          original_text=clause, normalized_capability=None)
+    retrieval = _related_retrieval()
+    base = retrieval.requirements[0]
+    candidates = tuple(replace(
+        base.candidates[0], evidence_id=f"ev_{index}", evidence_key=f"project-{index}", summary=summary,
+        relevance_tier=EvidenceRelevanceTier.DIRECT, retrieval_basis=EvidenceRetrievalBasis.EXPLICIT_TEXT_OVERLAP,
+    ) for index, summary in enumerate(summaries))
+    evidence_ids = tuple(candidates[index].evidence_id for index in cited)
+
+    class ClaimsMatched(FixtureSemanticMatcher):
+        def match(self, requirements):
+            return SemanticMatcherResult(
+                output=SemanticMatchOutput(assessments=(SemanticMatchAssessmentOutput(
+                    requirement_id=requirements[0].requirement_id, verdict=SemanticMatchVerdict.MATCHED,
+                    evidence_ids=evidence_ids, reason="模型将这条要求判为满足。"),)),
+                model=self.model_name,
+            )
+
+    result = _workflow(session_factory, ClaimsMatched()).execute(
+        eligibility=replace(eligible, requirements=(requirement,)),
+        evidence=replace(retrieval, candidate_count=len(candidates), requirements=(replace(
+            base, type=requirement.type, original_text=clause, normalized_capability=None, candidates=candidates,
+        ),)),
+    )
+    report = build_match_report(result)
+    assessment, = report.requirement_results
+    assert assessment.semantic_verdict is (SemanticMatchVerdict.PARTIAL if missing else SemanticMatchVerdict.MATCHED)
+    assert assessment.evidence_ids == evidence_ids
+    assert assessment.eligibility_status is RequirementFitStatus.CONDITIONAL
+    assert report.eligibility is EligibilityDecision.CONDITIONAL
+    assert report.matched_requirement_ids == (() if missing else (requirement.requirement_id,))
+    assert report.partial_requirement_ids == ((requirement.requirement_id,) if missing else ())
+    if missing:
+        assert "尚不能核实" in assessment.reason
+        assert "尚不能核实" + "、".join(missing) + "，" in assessment.reason
+    else:
+        assert assessment.reason == "模型将这条要求判为满足。"
+    with session_factory() as session:
+        trace = session.get(TraceSpanORM, result.trace_run_id)
+        assert trace.output["assessments"][0]["verdict"] == "matched"

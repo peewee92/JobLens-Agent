@@ -125,9 +125,9 @@ python3 scripts/demo.py
 
 **演示文件：**连续操作视频（179.8 秒，无配音，合成数据；尚未公开发布，因此暂不提供下载链接）。已检查画面、时长及编码；只有空间裁剪和转码，没有时间剪辑。文件保存在本地工作区，尚未上传或发布。
 
-**最新进展（2026-11-02）：**在独立私有验收库中，五个真实岗位提取请求均返回 HTTP 200，实际 5 次调用，保存 52 条结构化要求。标准价合计估算约 0.0189 元，实际账单未核对；发现原文截断仍被保留为要求的问题，不能将接口成功当作完整质量通过。尚未完成严格标注评估或语义匹配对比。见[真实模型结果](docs/release/REAL-MODEL-RESULTS.md)。原岗位、模型输出与用量凭据仅保存在被忽略的私有目录。
+**最新进展（2026-11-23）：**火山方舟豆包 Seed 2.0 Lite 已通过本地小样本联调。用独立空库验证了合成简历草稿、两条公开岗位提取与核对；其中一条完成语义匹配并保存了有证据链接的报告。实际调用 5 次（含一次连通性验证），按标准价估算约 ¥0.032，实际账单未核对。见[本轮联调证据](docs/release/QUALITY-AND-USER-STUDY.md#2026-11-23-火山方舟联调)及[历史五岗位提取结果](docs/release/REAL-MODEL-RESULTS.md)。
 
-**仍待完成：**非开发者试用、少量新真实岗位模型质量验收。以下为此前阻塞历史：2026-10-31 已获本轮 5 元上限授权，首个真实岗位提取请求被已配置网关以 HTTP 402 拒绝；实际尝试 1 次，没有可用要求或匹配结果，后续调用已停止。用量和实际费用未知，不能记为零或质量通过。需先解决模型服务账户／计费条件。最多五个岗位、两轮针对性修正，不进入无限质量门循环。最新顺序与逐轮证据见[路线图顶部](docs/roadmap/ROADMAP.md)；本地工作区验证不等同于远端 CI 已通过。
+**仍待完成：**非开发者独立试用，以及覆盖明确年限硬冲突等场景的独立标注质量评估。这轮结果仅验证上述样本与接口，不代表普遍准确率、生产部署或远端 CI 已通过。此前 HTTP 402、400 均属于各自的失败历史，不计为成功。最新顺序与逐轮证据见[路线图顶部](docs/roadmap/ROADMAP.md)。
 
 <details>
 <summary>给试用者的任务卡与三分钟录制顺序</summary>
@@ -179,6 +179,30 @@ SQLite：版本化事实、匹配报告、保存分析、工作区与行动
 (cd services/backend && .venv/bin/python -m pytest tests/test_product_demo.py tests/test_three_job_journey.py tests/test_action_feedback_journey.py -q)
 (cd apps/web && pnpm test && pnpm typecheck && pnpm build)
 ```
+
+## AI-Assisted Engineering Workflow
+
+**Contract-First 5-Stage Loop**：用可运行的验货规则（Harness）约束编码 Agent，不以「代码已写好」代替交付证据。完整规则见 [AGENTS.md](AGENTS.md) 和[切片执行指南](.agents/skills/joblens-delivery-slice/SKILL.md)。
+
+```mermaid
+flowchart TD
+    P["Plan · 冻结范围"] --> C["Contract · 核对契约"]
+    C --> E["Execute · 最小切片"]
+    E --> V["Verify · 自动化验货"]
+    V -->|通过| A["Audit · 如实汇报"]
+    V -->|失败，尚未到止损线| E
+    V -->|同一门禁修复两轮仍失败| H["停手，交人工决定"]
+    H -->|如实报告阻塞| A
+    A -->|下一个切片| P
+```
+
+| 阶段 | 核心规矩 |
+| --- | --- |
+| Plan | 改动超过 2 个文件，先用 3 行冻结：目标行为、明确不做、具体验货命令。 |
+| Contract | 跨前后端或 MCP 字段变更，先改 `packages/contracts/schemas/` 和 `packages/contracts/examples/`，再改实现。 |
+| Execute | 只做一个可验证切片；同一工作区不多写，跨目录互斥，共享契约、锁文件和迁移链串行。能复用或删减就不加抽象，不加无需求的平台护栏。 |
+| Verify | 按影响范围实际跑测试、类型检查或构建及 `git diff --check`；模型链路有基础测试或评估。同一门禁修复两轮仍失败就停，提交根因、已排除假设和两个备选方案。 |
+| Audit | 四段交代：已实现、复杂度审计（净增删及新增项）、本轮通过（命令和数量）、未核实／风险点。不把未运行或历史结果算作本轮通过。 |
 
 ## 目录与深入阅读
 

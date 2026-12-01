@@ -48,7 +48,7 @@ def prepare_job(client, description):
     assert extracted.status_code == 201, extracted.text
     result = extracted.json()
     confirmation = client.post(f"/api/v1/jobs/{job}/requirement-confirmations", json={
-        "actionId": "first-check", "extractionId": result["extractionId"], "inputHash": result["inputHash"],
+        "actionId": f"first-check-{job}", "extractionId": result["extractionId"], "inputHash": result["inputHash"],
         "factsDigest": result["factsDigest"], "confirmed": True})
     assert confirmation.status_code == 200, confirmation.text
     return job

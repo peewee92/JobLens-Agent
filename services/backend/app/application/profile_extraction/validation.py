@@ -1,5 +1,6 @@
 """Deterministic gates for Profile Extraction proposals."""
 from __future__ import annotations
+import re
 from dataclasses import replace
 
 from app.application.profile_extraction.errors import (
@@ -12,6 +13,25 @@ from app.application.profile_extraction.models import (
 
 _INLINE_MARKDOWN_FORMATTING = frozenset({"*", "`"})
 _MIN_FORMAT_ALIGNMENT_CHARS = 8
+_CLAUSE_BREAK = re.compile(r"[，,。；;！!？?｜|\r\n]")
+_YEAR_COUNT = r"(?<![\d.])(?:\d{1,2}(?:\.\d+)?|[一二两三四五六七八九十]{1,3})"
+_DURATION = rf"(?:(?:近|约|大约|将近|接近|至少|已满|满|超过|不低于|逾)\s*)?{_YEAR_COUNT}\s*年(?:[ \t]*(?:[+＋]|以上|左右))?"
+_TOPIC = r"(?:(?<![A-Za-z0-9_])(?:AI\s+Agent|AI|Agent|RAG)(?![A-Za-z0-9_])|智能体|人工智能|大模型)"
+_TOPICS = rf"{_TOPIC}(?:[ *`]*(?:与|和|及|&|/|、)[ *`]*{_TOPIC}){{0,3}}"
+_SCOPE = r"(?:(?:应用|开发|实战|实践|经验|研发|从业|相关|专项|领域|方向|工作)|[ \t*`]){0,24}"
+_SPECIALTY_DURATION = re.compile(
+    rf"{_DURATION}[ *`]*(?:(?:专注|聚焦|从事|参与|深耕|具备|拥有|的)[ *`]*)?"
+    rf"{_TOPICS}{_SCOPE}"
+    rf"|{_TOPICS}{_SCOPE}[:：]?[ \t]*{_DURATION}(?![\d后内])",
+    re.IGNORECASE,
+)
+_TOTAL_DURATION = re.compile(
+    r"^(?:(?:总(?:工作|研发|从业|工程)(?:年限|经验)|(?:累计|总计)\s*(?:工作|研发|从业|工程)(?:年限|经验))"
+    r"\s*[:：]?\s*(?P<labeled>\d{1,2}(?:\.\d+)?)\s*年"
+    r"|(?:具备|拥有|累计|总计)?\s*(?P<summary>\d{1,2}(?:\.\d+)?)\s*年[\u4e00-\u9fff]{0,24}"
+    r"(?:工作|工程|研发|从业)经验)$"
+)
+_TOTAL_CONTEXT_LABEL = re.compile(r"^[\u4e00-\u9fff]{0,8}(?:工程|职业|研发|工作)背景[:：]\s*")
 
 
 def validate_profile_extraction_output(
@@ -27,7 +47,60 @@ def recover_partial_profile_output(
     resume_text: str, output: ProfileExtractionOutput,
 ) -> tuple[ProfileExtractionOutput, int, int]:
     """For local interactive review only: retain grounded items after span mismatch."""
-    return _validate_profile_output(resume_text, output, allow_partial=True)
+    validated, omitted_evidence, omitted_skills = _validate_profile_output(resume_text, output, allow_partial=True)
+    return _review_specialty_durations(resume_text, validated), omitted_evidence, omitted_skills
+
+
+def _specialty_duration_quotes(text: str) -> tuple[str, ...]:
+    # Preserve the surrounding clause: quoting only the match can silently
+    # drop a negation (for example, "没有 2 年 AI 开发经验").
+    return tuple(dict.fromkeys(
+        clause.strip()
+        for clause in _CLAUSE_BREAK.split(text)
+        if _SPECIALTY_DURATION.search(clause)
+    ))
+
+
+def _review_specialty_durations(resume_text: str, output: ProfileExtractionOutput) -> ProfileExtractionOutput:
+    # Show exact source quotes as review notes, never as facts that are applied to the profile.
+    quotes = _specialty_duration_quotes(resume_text)
+    headline_has_duration = bool(_specialty_duration_quotes(output.headline))
+    evidence_has_duration = tuple(bool(_specialty_duration_quotes(item.summary)) for item in output.evidence)
+    if not (quotes or headline_has_duration or any(evidence_has_duration)):
+        return output
+
+    totals = {
+        float(match.group("labeled") or match.group("summary"))
+        for clause in _CLAUSE_BREAK.split(resume_text)
+        if not _SPECIALTY_DURATION.search(clause)
+        and (match := _TOTAL_DURATION.fullmatch(
+            _TOTAL_CONTEXT_LABEL.sub("", clause.replace("*", "").strip(" \t#>`-"))
+        ))
+    }
+    years = next(iter(totals)) if len(totals) == 1 else None
+    if len(quotes) > 1:
+        note = "简历有多处专项年限表述，口径需人工核对；不要合并成已核实的最低年限。"
+    elif quotes:
+        note = "专项年限只供核对，不等于总研发年限或已核实的最低年限。"
+    else:
+        note = "模型给出的专项年限没有可核对的原文，未采用。"
+    warnings = [note]
+    warnings.extend(f"专项年限原文：{quote}" for quote in quotes)
+    if years is None:
+        warnings.append("未从简历确认唯一的总研发年限，草稿暂不填写。")
+    return replace(
+        output,
+        years_of_experience=years,
+        headline="职业背景草稿" if headline_has_duration else output.headline,
+        evidence=tuple(
+            replace(item, summary=(
+                "专项年限请核对原文，尚未确认。"
+                if _specialty_duration_quotes(item.evidence_span) else item.evidence_span
+            )) if has_duration else item
+            for item, has_duration in zip(output.evidence, evidence_has_duration, strict=True)
+        ),
+        warnings=output.warnings + tuple(warnings),
+    )
 
 
 def _validate_profile_output(

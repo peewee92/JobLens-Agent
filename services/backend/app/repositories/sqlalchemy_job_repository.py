@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.application.job_imports.models import NormalizedJobInput
+from app.application.job_imports.models import BOSS_UNKNOWN_COMPANY, NormalizedJobInput
 from app.application.ports.job_repository import (
     AbstractJobRepository,
     JobImportCandidateWrite,
@@ -98,7 +98,8 @@ class SqlAlchemyJobRepository(AbstractJobRepository):
             raise RepositoryRecordNotFound(f"Job not found: {job_id}")
 
         model.title = data.title
-        model.company = data.company
+        if not (data.source == "boss" and data.company == BOSS_UNKNOWN_COMPANY):
+            model.company = data.company
         model.area = data.area
         model.salary_min_k = data.salary_min_k
         model.salary_max_k = data.salary_max_k

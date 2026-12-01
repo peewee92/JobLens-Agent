@@ -2,14 +2,21 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
+from datetime import date
 from hashlib import sha256
 from time import perf_counter
+from unicodedata import normalize
 from uuid import uuid4
 
 from app.application.evidence_retrieval.strategy import RETRIEVAL_VERSION
 from app.application.eligibility import JobEligibilityResult, RequirementFitStatus
-from app.application.eligibility.evaluator import requires_proficiency
+from app.application.eligibility.evaluator import (
+    requires_proficiency,
+    requires_three_production_agents,
+    specialty_experience_topic,
+)
 from app.application.evidence_retrieval import (
     EvidenceRelevanceTier,
     JobEvidenceRetrievalResult,
@@ -34,11 +41,108 @@ from app.application.semantic_match.models import (
     SemanticRequirementInput,
 )
 from app.application.tracing import TraceWrite
+from app.domain.career_context import EvidenceType
 
 TraceUnitOfWorkFactory = Callable[[], AbstractTraceUnitOfWork]
 
-MATCHER_VERSION = "semantic-match-v1"
+MATCHER_VERSION = "semantic-match-v2"
 PROMPT_VERSION = "semantic-match-v4"
+
+# Only the anchored four-part clause seen in the BOSS regression. The
+# alternative belongs to the language list, not to the three requirements after it.
+_TECHNICAL_CONJUNCTION = re.compile(
+    r"^(?:\d+[、.．)）]\s*)?(?:掌握|会用|熟悉)\s*至少一[门种]\s*(?:主流)?编程语言\s*[，,]\s*"
+    r"(?:如|例如)\s*(?P<languages>[a-z0-9+#.\s、/／]+?)(?:等)?\s*[，,]\s*"
+    r"熟悉\s*Web\s*开发框架\s*[，,]\s*"
+    r"(?:能够|能)(?:高效地)?(?:进行)?\s*前后端开发(?:工作)?\s*[，,]\s*"
+    r"具备(?:良好的)?\s*数据结构(?:和|与|及)算法(?:基础)?\s*[。；;.]*$",
+    re.IGNORECASE,
+)
+_NON_PRACTICE = re.compile(
+    r"没有|未|无需|无须|并非|不是|不(?:曾|会|能|具备|需要|负责|参与|涉及)|无(?:实际|相关|项目|经验)|"
+    r"仅(?:了解|学习|列出)|计划|教程|培训|\b(?:not|never|no|tutorial|training)\b",
+    re.IGNORECASE,
+)
+_PRACTICAL_USE = re.compile(
+    r"(?:使用|采用|利用|基于|用)\s*(?P<tools>[^。；;，,：:]{1,64}?)\s*(?:开发(?!\s*框架)|实现|构建|编写|维护|搭建)",
+    re.IGNORECASE,
+)
+_WEB_FRAMEWORK = re.compile(
+    r"(?<![a-z0-9_])(?:Flask|FastAPI|Django|Spring\s+Boot)(?![a-z0-9_])|Web\s*开发框架", re.IGNORECASE,
+)
+_WORK = r"(?:负责|完成|实现|开发|编写|维护|构建|设计)(?:了|过)?\s*"
+_BACKEND_API = r"(?:开发|实现|编写|维护)(?:[、并]维护)?\s*(?:内部|后端|服务端)?\s*(?:REST\s*)?API\b"
+_PRODUCTION_DELIVERY = re.compile(
+    r"^项目[:：](?P<name>[^。;；,，\n:：]{1,64})[;；]\s*"
+    r"(?P<day>\d{4}-\d{2}-\d{2})\s*(?:独立|主导)交付(?:在)?"
+    r"生产(?:环境)?运行的(?:AI\s*)?(?:智能体|Agent)[,，;；]\s*"
+    r"(?:实现|支持)(?:了)?\s*(?P<capabilities>[^。.!?！？;；\n]+)(?:[。.]|$)",
+    re.IGNORECASE,
+)
+_AGENT_CAPABILITIES = {"工具调用", "多步推理", "状态管理"}
+_AMBIGUOUS_DELIVERY = re.compile(r"试点|原型|作品集|演示|同一项目|同项目|子模块|未上线|未投产|未交付|非生产")
+
+
+def _cited_production_project_count(requirement: SemanticRequirementInput, cited: tuple[str, ...]) -> int:
+    # Only count explicit one-project records, not aggregate claims or capabilities from other projects.
+    today = date.today()
+    day = 28 if (today.month, today.day) == (2, 29) else today.day
+    earliest = today.replace(year=today.year - 2, day=day)
+    projects: set[str] = set()
+    for item in requirement.candidates:
+        if item.evidence_id not in cited or item.evidence_type is not EvidenceType.PROJECT:
+            continue
+        summary = normalize("NFKC", item.summary).strip()
+        delivery = _PRODUCTION_DELIVERY.match(summary)
+        if not delivery or _AMBIGUOUS_DELIVERY.search(summary) or _NON_PRACTICE.search(summary):
+            continue
+        capabilities = set(re.split(r"[、,，和及与]+", re.sub(r"\s+", "", delivery["capabilities"])))
+        if not _AGENT_CAPABILITIES.issubset(capabilities):
+            continue
+        try:
+            delivered = date.fromisoformat(delivery["day"])
+        except ValueError:
+            continue
+        if earliest <= delivered <= today:
+            name = "".join(ch for ch in delivery["name"].casefold() if ch.isalnum())
+            if name:
+                projects.add(name)
+    return len(projects)
+
+
+def _unverified_technical_parts(
+    requirement: SemanticRequirementInput, evidence_ids: tuple[str, ...],
+) -> tuple[str, ...]:
+    match = _TECHNICAL_CONJUNCTION.fullmatch(requirement.original_text.strip())
+    if not match:
+        return ()
+    # Neither candidate metadata nor the provider's explanation proves practice.
+    # Require an explicit action in the cited evidence itself.
+    clauses = tuple(clause for item in requirement.candidates if item.evidence_id in evidence_ids
+                    for clause in re.split(r"[。；;！？!?，,\n]", item.summary) if not _NON_PRACTICE.search(clause))
+    applied_tools = tuple(hit["tools"] for clause in clauses for hit in _PRACTICAL_USE.finditer(clause))
+    languages = re.split(r"\s*[、/／]\s*", match["languages"].strip())
+    # “如” introduces examples, not an exhaustive whitelist. An explicitly
+    # described use of another programming language also counts.
+    language_proven = any("编程语言" in tools or any(
+        re.search(rf"(?<![a-z0-9_+#.]){re.escape(language)}(?![a-z0-9_+#.])", tools, re.IGNORECASE)
+        for language in languages if language
+    ) for tools in applied_tools)
+    framework_proven = any(_WEB_FRAMEWORK.search(tools) for tools in applied_tools)
+
+    def proves(pattern: str) -> bool:
+        return any(re.search(pattern, clause, re.IGNORECASE) for clause in clauses)
+
+    full_stack = proves(_WORK + r"(?:前后端|全栈)(?:开发|功能|应用|系统)")
+    frontend = full_stack or proves(_WORK + r"前端(?:开发|页面|组件|交互|功能)")
+    backend = full_stack or proves(_WORK + r"后端(?:开发|服务|接口|功能)") or proves(_BACKEND_API)
+    structures_and_algorithms = proves(_WORK + r"数据结构(?:和|与|及|、)算法")
+    return tuple(label for label, verified in (
+        ("编程语言", language_proven), ("Web 开发框架", framework_proven),
+        ("前端开发", frontend), ("后端开发", backend),
+        ("数据结构", structures_and_algorithms or proves(_WORK + r"数据结构")),
+        ("算法", structures_and_algorithms or proves(_WORK + r"算法")),
+    ) if not verified)
 
 
 class SemanticMatchWorkflow:
@@ -182,6 +286,33 @@ class SemanticMatchWorkflow:
             cap_proficiency = (
                 requires_proficiency(eligibility_item.original_text) and bool(provider_item.evidence_ids)
             )
+            verdict = provider_item.verdict
+            reason = provider_item.reason.strip()
+            if requires_three_production_agents(eligibility_item.original_text):
+                count = _cited_production_project_count(requirement_input, provider_item.evidence_ids)
+                if count < 3:
+                    verdict = (SemanticMatchVerdict.PARTIAL if provider_item.evidence_ids
+                               else SemanticMatchVerdict.NOT_MATCHED)
+                    reason = (f"本次引用仅能核实 {count} 项符合时间、职责与生产能力条件的独立智能体交付，"
+                              "不能据此认定达到三项，也不能据此认定未做过。")
+                elif verdict is not SemanticMatchVerdict.MATCHED:
+                    reason = "三项交付有可引用的时间、职责与能力证据；整条要求仍待核实。"
+                else:
+                    reason = "三项独立生产智能体交付有可引用的时间、职责与能力证据；实际交付与复盘仍可人工核对。"
+            elif specialty_experience_topic(eligibility_item.original_text) is not None:
+                if provider_item.evidence_ids:
+                    verdict = SemanticMatchVerdict.PARTIAL
+                    reason = "引用的经历可作相关线索，但不能核实是否达到岗位要求的专项年限。"
+                else:
+                    reason = "当前没有可用于核实专项年限的引用，不能据此认定不满足。"
+            elif cap_proficiency:
+                verdict = SemanticMatchVerdict.PARTIAL
+                reason = "已有引用只能作为相关线索，不能证明岗位要求的熟练程度。"
+            elif verdict is SemanticMatchVerdict.MATCHED:
+                unverified = _unverified_technical_parts(requirement_input, provider_item.evidence_ids)
+                if unverified:
+                    verdict = SemanticMatchVerdict.PARTIAL
+                    reason = f"这条要求需同时满足多项条件；当前引用尚不能核实{'、'.join(unverified)}，不能据此判定整条要求已满足。"
             deterministic[requirement_input.requirement_id] = SemanticRequirementAssessment(
                 requirement_id=eligibility_item.requirement_id,
                 requirement_index=eligibility_item.requirement_index,
@@ -190,11 +321,10 @@ class SemanticMatchWorkflow:
                 original_text=eligibility_item.original_text,
                 normalized_capability=eligibility_item.normalized_capability,
                 eligibility_status=eligibility_item.status,
-                verdict=SemanticMatchVerdict.PARTIAL if cap_proficiency else provider_item.verdict,
+                verdict=verdict,
                 evidence_ids=provider_item.evidence_ids,
                 profile_fact_refs=eligibility_item.profile_fact_refs,
-                reason=("已有引用只能作为相关线索，不能证明岗位要求的熟练程度。"
-                        if cap_proficiency else provider_item.reason.strip()),
+                reason=reason,
                 source=SemanticAssessmentSource.PROVIDER,
                 candidate_count=len(requirement_input.candidates),
             )

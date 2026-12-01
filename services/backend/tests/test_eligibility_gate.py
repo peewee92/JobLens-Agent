@@ -527,3 +527,39 @@ def test_boss_proficiency_requires_an_evidence_linked_confirmed_level(phrase, le
                                extraction=_extraction(item)).requirements[0]
     assert row.status is expected
     assert row.evidence_ids == (links if expected is RequirementFitStatus.MATCHED else ())
+
+
+@pytest.mark.parametrize("kind,clause", [
+    (RequirementType.SKILL, "至少3年 RAG 项目经验"),
+    (RequirementType.EXPERIENCE, "至少3年 RAG 项目经验"),
+    (RequirementType.SKILL, "4–8年 RAG 开发工作经验"),
+    (RequirementType.SKILL, "熟练掌握 RAG，具备三年以上 RAG 交付经验"),
+    (RequirementType.SKILL, "RAG 开发经验 ≥ 3 年"),
+    (RequirementType.SKILL, "具备 RAG 开发经验至少三年"),
+    (RequirementType.SKILL, "RAG 至少3年以上经验"),
+    (RequirementType.SKILL, "3 年以上 Python、Java 开发经验"),
+    (RequirementType.CONSTRAINT, "3+ years of hands-on RAG development experience"),
+    (RequirementType.SKILL, "3 years of experience with RAG"),
+    (RequirementType.CONSTRAINT, "至少满足一项：\n1. 三年以上 RAG 项目经验；\n2. Kubernetes 运维交付。"),
+])
+def test_quantified_specialty_is_not_proven_by_skills_or_confirmed_free_text(kind, clause):
+    profile = _profile(years=12)
+    profile = replace(profile, evidence=(replace(profile.evidence[0], summary=clause), *profile.evidence[1:]))
+    item = _requirement(0, text=clause, type=kind, importance=RequirementImportance.MUST_HAVE, capability="RAG")
+    result = evaluate_eligibility(profile=profile, extraction=_extraction(item))
+    row, = result.requirements
+    assert row.status is RequirementFitStatus.CONDITIONAL
+    assert result.eligibility is EligibilityDecision.CONDITIONAL
+    assert not row.profile_fact_refs
+    assert "专项" in row.reason and "年限" in row.reason
+
+
+@pytest.mark.parametrize("clause", [
+    "熟悉 RAG，具备项目经验",
+    "熟悉 RAG，2023 年起有开发经验",
+])
+def test_non_duration_skill_keeps_existing_deterministic_match(clause):
+    item = _requirement(0, text=clause, type=RequirementType.SKILL,
+                        importance=RequirementImportance.MUST_HAVE, capability="RAG")
+    result = evaluate_eligibility(profile=_profile(), extraction=_extraction(item))
+    assert result.requirements[0].status is RequirementFitStatus.MATCHED

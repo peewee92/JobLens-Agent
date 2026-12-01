@@ -174,6 +174,8 @@ export function ResumeProposalPanel({
     if (response.ok && record.status === "failed") {
       setState({kind: "error", message: record.errorCode === "provider_payment_required"
         ? "模型服务余额或计费不可用，没有得到草稿。可手填经历，或解决计费后重新授权。"
+        : record.errorCode === "provider_destination_rejected"
+          ? "模型地址未通过本机网络检查，简历没有发出。可先手动填写，或检查网络后重新查看调用计划。"
         : record.errorCode === "provider_auth_failed" || record.errorCode === "provider_forbidden"
           ? "模型服务拒绝了授权，请检查配置，或手填经历。"
           : "没能从这次模型结果整理出可核对的草稿。没有保存或改动职业背景；可以先快速填写一段经历。"});
@@ -374,7 +376,7 @@ export function ResumeProposalPanel({
           </details>
           <h3>{proposal.headline}</h3>
           <p className="muted-copy">
-            经验年限：{proposal.yearsOfExperience ?? "未从原文确认"}
+            总工作年限：{proposal.yearsOfExperience ?? "未从原文确认"}
           </p>
 
           <div className="proposal-grid">

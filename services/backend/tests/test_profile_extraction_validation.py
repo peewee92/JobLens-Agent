@@ -1,6 +1,8 @@
 """Deterministic grounding tests for Profile Extraction output."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from app.application.profile_extraction import (
@@ -9,7 +11,10 @@ from app.application.profile_extraction import (
     ProposedEvidence,
     ProposedSkill,
 )
-from app.application.profile_extraction.validation import validate_profile_extraction_output
+from app.application.profile_extraction.validation import (
+    recover_partial_profile_output,
+    validate_profile_extraction_output,
+)
 from app.domain.career_context import EvidenceType, SkillLevel
 
 
@@ -93,9 +98,6 @@ def test_semantic_rewrite_is_not_treated_as_formatting_alignment() -> None:
 
 
 def test_local_recovery_drops_unanchored_experiences_and_dependent_skills() -> None:
-    from dataclasses import replace
-    from app.application.profile_extraction.validation import recover_partial_profile_output
-
     span = "用 Python 将每周的报表流程自动化"
     good = _output(span)
     missing = replace(good.evidence[0], key="invented", evidence_span="主导上线智能客服")
@@ -120,3 +122,59 @@ def test_local_recovery_drops_unanchored_experiences_and_dependent_skills() -> N
         recover_partial_profile_output("完全不同的原始简历", mixed)
     with pytest.raises(InvalidProfileExtractorOutputError, match="duplicate Evidence key"):
         recover_partial_profile_output(span, replace(mixed, evidence=(*mixed.evidence, missing)))
+
+
+def test_local_draft_retains_two_specialty_durations_for_review_when_model_omits_them() -> None:
+    span = "维护内部检索与问答工具"
+    first = "3 年+ AI Agent & RAG 实践"
+    second = "近 3 年聚焦 **Agent 与 AI 应用开发**"
+    resume = f"# 系统工程师 ｜ {first}\n- **跨团队研发背景：** 9 年分布式系统研发经验，{second}。\n- {span}"
+
+    proposal, omitted_evidence, omitted_skills = recover_partial_profile_output(resume, _output(span))
+
+    assert proposal.years_of_experience == 9
+    assert any("口径" in warning for warning in proposal.warnings)
+    assert any(first in warning for warning in proposal.warnings)
+    assert any(second in warning for warning in proposal.warnings)
+    assert proposal.evidence == _output(span).evidence
+    assert (omitted_evidence, omitted_skills) == (0, 0)
+
+
+def test_local_draft_does_not_promote_approximate_specialty_to_total_or_verified_years() -> None:
+    span = "近3年专注AI应用开发"
+    work = "为内部工具实现日常报表"
+    original = _output(work)
+    invented = replace(original.evidence[0], summary="已满 3 年 AI 应用开发经验")
+    parsed = replace(original, headline="AI 专项已满 3 年", years_of_experience=3, evidence=(invented,))
+
+    proposal, *_ = recover_partial_profile_output(f"{span}。\n{work}", parsed)
+
+    assert proposal.years_of_experience is None
+    assert "已满" not in proposal.headline
+    assert proposal.evidence[0].summary == work
+    assert any(span in warning for warning in proposal.warnings)
+
+
+def test_local_draft_does_not_use_work_dates_or_project_timeline_as_duration_evidence() -> None:
+    span = "规划 2 年后启动 AI 试点，先维护数据管线"
+    result, *_ = recover_partial_profile_output(f"任职：2021–2024 年。\n{span}。", _output(span))
+    assert not result.warnings
+
+
+def test_local_draft_does_not_strip_negation_from_specialty_duration_quote() -> None:
+    span = "实现岗位检索与事后回归"
+    resume = f"没有 2 年 AI 开发经验。\n{span}"
+    result, *_ = recover_partial_profile_output(resume, _output(span))
+    assert result.years_of_experience is None
+    assert "专项年限原文：没有 2 年 AI 开发经验" in result.warnings
+    assert all("专项年限原文：2 年 AI" not in warning for warning in result.warnings)
+
+
+def test_local_draft_deduplicates_identical_total_and_defers_conflicting_totals() -> None:
+    span = "曾为内部平台编写搜索工具"
+    text = f"总研发年限：6 年。\n6 年软件工程经验。\n约 2 年参与 AI 开发。\n{span}"
+    result, *_ = recover_partial_profile_output(text, _output(span))
+    assert result.years_of_experience == 6
+    conflict, *_ = recover_partial_profile_output(f"{text}\n总工作年限：7 年。", _output(span))
+    assert conflict.years_of_experience is None
+    assert any("总研发年限" in warning for warning in conflict.warnings)

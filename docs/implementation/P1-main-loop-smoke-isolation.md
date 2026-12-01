@@ -7,3 +7,18 @@
 - 失败例证：若本地固定端口已有服务，原脚本只检查端口上的 HTTP 响应，不能保证响应来自本次启动的子进程。
 - 技术决策：测试自己的资源应显式指定，而不是依赖开发者 `.env`；临时资源和模型边界与被测业务状态分开。
 - 面试口述：我将冒烟的数据库、检查点和提供方固定在隔离环境，并保留真实迁移和接口；同时说明随机端口仍有竞争窗口，不把这种测试冒充完整端到端验收。
+
+## 网页主流程验收
+
+从仓库根目录运行：
+
+```bash
+(cd apps/web && pnpm install --frozen-lockfile)
+cd services/backend
+uv run --locked --no-env-file --extra browser playwright install chromium
+JOBLENS_TEST_PRODUCT_BROWSER=1 uv run --locked --no-env-file --extra browser pytest -q browser_tests/test_product_demo_browser.py
+```
+
+普通后端测试不安装 Chromium，也不运行这条验收。显式运行时，验收使用隔离的源码副本、临时 SQLite 和三份合成报告；不读取个人 `.env`，不调用在线模型。它检查三个岗位的证据与冲突、人工确认目标、开始行动，以及刷新和重启后能否打开同一份分析与工作区。浏览器依赖缺失或服务未启动时会失败，不计为业务通过。
+
+涉及网页、后端、共享契约或演示启动器的变更，合并请求和 `main` 会自动运行此验收。失败会报告步骤、复现命令和日志；已有页面时保留仅含合成数据的截图。验收不替代真实岗位采集、线上模型评测或独立用户试用。

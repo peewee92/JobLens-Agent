@@ -2,6 +2,8 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
+import pytest
+
 from app.application.job_imports.adapter import adapt_collector_report
 from app.application.job_imports.normalizer import normalize_adapted_report
 from app.domain.jobs import RemoteConfidence, RemoteStatus
@@ -64,6 +66,52 @@ def test_missing_remote_status_does_not_treat_false_marker_as_rejected() -> None
 
     assert job.remote_status is RemoteStatus.UNKNOWN
     assert job.remote_confidence is RemoteConfidence.LOW
+
+
+def test_anonymous_boss_job_keeps_raw_company_and_full_description() -> None:
+    payload = load_sample_report()
+    original = payload["jobs"][0]
+    original.update(company="", descriptionQuality="full_jd", requirementReviewEligible=True)
+
+    report = normalize_adapted_report(adapt_collector_report(payload))
+
+    assert not report.issues
+    (job,) = report.jobs
+    assert job.company == "公司未采到"
+    assert job.description
+    assert job.source_raw == original
+
+
+def test_anonymous_company_requires_identifiable_boss_job_link() -> None:
+    payload = load_sample_report()
+    payload["jobs"][0].update(company=" ", url="https://www.zhipin.com/web/geek/jobs")
+
+    report = normalize_adapted_report(adapt_collector_report(payload))
+
+    assert not report.jobs
+    assert report.issues[0].code == "missing_company"
+
+
+@pytest.mark.parametrize(("suffix", "sources", "expected"), [
+    ("", ["title"], RemoteStatus.UNKNOWN),
+    ("", ["title", "rawText"], RemoteStatus.UNKNOWN),
+    ("，支持异地办公", ["title"], RemoteStatus.CONFIRMED),
+    ("", ["title", "description"], RemoteStatus.CONFIRMED),
+])
+def test_interview_only_remote_marker_is_not_workplace_evidence(suffix, sources, expected) -> None:
+    payload = load_sample_report()
+    title = f"应用开发（佛山岗位 远程面试{suffix}）"
+    original = payload["jobs"][0]
+    original.update(title=title, rawText=f"{title} 示例公司", remoteStatus="confirmed",
+                    remoteConfidence="medium", remoteEvidence=sources)
+
+    (job,) = normalize_adapted_report(adapt_collector_report(payload)).jobs
+
+    assert job.remote_status is expected
+    assert job.remote_confidence is (
+        RemoteConfidence.LOW if expected is RemoteStatus.UNKNOWN else RemoteConfidence.MEDIUM
+    )
+    assert job.source_raw == original
 
 
 def test_source_id_mismatch_becomes_normalization_issue() -> None:

@@ -29,6 +29,20 @@ test('503 remains unknown; 409 explicitly rejected but still blocks replacement 
   assert.equal(readProgressCommand(store,'workspace','status')!.rejected,true);
   const raw=progressRaw(store,'workspace','status');discardProgressRaw(store,'workspace','status',raw);assert.equal(readProgressCommand(store,'workspace','status'),null);
 });
+test('a 200 action receipt must confirm this workspace, action and exact transition',async()=>{
+  const store=storage();
+  const confirmed={workspaceId:action.workspaceId,actionId:'action a',status:'done'};
+  for(const mismatched of [
+    {...confirmed,workspaceId:'other'},
+    {...confirmed,actionId:'other'},
+    {...confirmed,status:'in_progress'},
+  ]) {
+    await assert.rejects(sendProgressCommand(store,action,async()=>Response.json(mismatched)),/身份无法核对/);
+    assert.deepEqual(readProgressCommand(store,action.workspaceId,action.slot),action);
+  }
+  assert.deepEqual(await sendProgressCommand(store,action,async()=>Response.json(confirmed)),confirmed);
+  assert.equal(readProgressCommand(store,action.workspaceId,action.slot),null);
+});
 test('different resource journals do not collide; clearing old request never removes newer command',async()=>{
   const store=storage();
   for(const c of [status,action]) await assert.rejects(sendProgressCommand(store,c,async()=>{throw new Error('lost');}),/lost/);

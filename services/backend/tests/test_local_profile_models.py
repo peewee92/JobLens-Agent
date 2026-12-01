@@ -88,6 +88,27 @@ def test_missing_authorization_changed_digest_and_replay_do_not_resend(client, m
     assert send.call_count == 1
 
 
+def test_nonpublic_resolution_blocks_resume_before_provider_dispatch(client, monkeypatch):
+    from app.byok import transport
+
+    dns = Mock(return_value=[(2, 1, 6, "", ("198.18.0.1", 443))])
+    monkeypatch.setattr(transport.socket, "getaddrinfo", dns)
+    connect = Mock(side_effect=AssertionError("must not connect to a non-public address"))
+    monkeypatch.setattr(transport.SyncBackend, "connect_tcp", connect)
+    plan = client.post("/api/v1/local/profile-model/plan", json={"resumeText": TEXT}).json()
+    body = {"actionId": "private-dns", "planDigest": plan["planDigest"], "confirmed": True, "maxProviderCalls": 1}
+    response = client.post("/api/v1/local/profile-model/calls", json=body)
+    assert response.status_code == 200
+    receipt = response.json()
+    assert receipt["status"] == "failed"
+    assert receipt["attempts"] == 0
+    assert receipt["errorCode"] == "provider_destination_rejected"
+    assert receipt["result"] is None
+    assert client.post("/api/v1/local/profile-model/calls", json=body).json() == receipt
+    assert dns.call_count == 1
+    connect.assert_not_called()
+
+
 def test_profile_parser_returns_text_plan_without_model(client, monkeypatch):
     from app.api.deps import get_resume_document_parser
     from app.application.resume_documents import ParsedResumeDocument

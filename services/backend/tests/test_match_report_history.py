@@ -28,7 +28,7 @@ def _setup(tmp_path):
                      search_intent_id=intent.id, search_intent_version=intent.version,
                      preference_fingerprint=preference_input_fingerprint(intent, job))
     with SqlAlchemyMatchReportUnitOfWork(factory) as uow:
-        old = uow.reports.add(replace(report, policy_version="match-policy-v2", summary="原有结论"))
+        old = uow.reports.add(replace(report, policy_version="match-policy-v6", summary="原有结论"))
         uow.commit()
     with SqlAlchemyMatchReportUnitOfWork(factory) as uow:
         current = uow.reports.add(report)
@@ -111,6 +111,7 @@ def test_history_http_returns_original_nested_snapshot_and_currentness(tmp_path)
             assert body["items"][0]["isCurrent"] is True
             assert body["items"][1]["reportId"] == old.id
             assert body["items"][1]["report"]["summary"] == "原有结论"
+            assert body["items"][1]["report"]["policyVersion"] == "match-policy-v6"
             assert body["items"][1]["staleReasons"] == ["policy_changed"]
             context.get_current_profile.return_value = None
             assert client.get("/api/v1/jobs/job_1/match-reports").json()["items"][0]["isCurrent"] is False

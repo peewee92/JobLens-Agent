@@ -246,6 +246,9 @@ class OpenAIJobRequirementExtractor(AbstractJobRequirementExtractor):
         source_candidates = _source_candidates(description)
         source_candidate_text = _render_extraction_input(description, source_candidates)
         schema = _RequirementsOutput.model_json_schema(by_alias=True)
+        # Pydantic adds an OpenAPI discriminator. The wire schema only needs
+        # the disjoint oneOf types; the local parser still uses the discriminator.
+        schema["properties"]["requirements"]["items"].pop("discriminator", None)
         if self._api_style == "responses":
             request_url = f"{self._base_url}/responses"
             request_body = {

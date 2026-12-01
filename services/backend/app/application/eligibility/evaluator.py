@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from unicodedata import normalize
 
 from app.application.career_context.models import ProfileDetail, SkillDetail
 from app.application.eligibility.models import (
@@ -25,6 +26,27 @@ _YEAR_REQUIREMENT = re.compile(
     r"(?P<years>\d+(?:\.\d+)?)\s*年(?:及以上|以上)?(?P<topic>[^。；;，,]{0,40}?)经验"
 )
 _GENERIC_EXPERIENCE_TOPICS = {"", "工作", "相关工作", "从业", "相关"}
+# Recognize a duration without inferring one from calendar years or comparing
+# free-text claims. The existing hard-minimum policy below still owns comparisons.
+_YEAR_DURATION = r"(?<![\d.])(?:\d{1,2}(?:\.\d+)?|[零〇一二两三四五六七八九十百]+)\s*年(?:半)?"
+_ZH_YEARS_FIRST = re.compile(
+    rf"{_YEAR_DURATION}\s*(?:及以上|或以上|以上|\+)?\s*(?P<topic>.{{0,48}}?)经验"
+)
+_ZH_EXPERIENCE_FIRST = re.compile(
+    rf"(?P<topic>.{{0,48}}?)经验\s*\(?\s*(?:至少|不低于|不少于|需满|满|≥|>=|>|达)?\s*{_YEAR_DURATION}"
+)
+_ZH_TOPIC_PREFIX = re.compile(
+    r"^(?:\d+[.、)]\s*)?(?:(?:必须|要求|需要|具备|具有|拥有|至少|不低于|不少于|需|有)\s*)*"
+)
+_ZH_DURATION_MODIFIER = re.compile(r"\s*(?:至少|不低于|不少于|需满|≥|>=|>)\s*$")
+_EN_QUANTIFIED_EXPERIENCE = re.compile(
+    r"(?<![\d.])\d{1,2}(?:\.\d+)?\s*\+?\s*years?(?:\s+of\s+|['’]\s*|\s+)"
+    r"(?:(?P<topic>[^,;:!?。\n]{1,64}?)\s+)?experience\b"
+    r"(?:\s+(?:in|with|using)\s+(?P<scope>[^.,;:!?。\n]+))?", re.IGNORECASE,
+)
+_EN_GENERIC_EXPERIENCE = {
+    "", "work", "working", "professional", "relevant", "relevant work", "professional work",
+}
 _DEVELOPMENT_EXPERIENCE_MINIMUM = re.compile(
     r"^(?:\d+[.、)]\s*)?(?:具备|具有|拥有)?\s*(?:"
     r"(?P<lower>\d+(?:\.\d+)?)\s*(?:年\s*(?:及以上|以上)|[-‑–—~～至到]\s*(?P<upper>\d+(?:\.\d+)?)\s*年)"
@@ -39,8 +61,42 @@ _FLEXIBLE_EXPERIENCE = re.compile(
 )
 
 
+def specialty_experience_topic(text: str) -> str | None:
+    """Identify explicit, non-generic experience duration from the requirement quote."""
+    text = normalize("NFKC", text)
+    for clause in re.split(r"[。;,!?：:\n]", text):
+        for pattern in (_ZH_YEARS_FIRST, _ZH_EXPERIENCE_FIRST):
+            for match in pattern.finditer(clause):
+                topic = _ZH_TOPIC_PREFIX.sub("", match["topic"].strip()).strip(" 的")
+                if re.sub(r"\s+", "", topic) not in _GENERIC_EXPERIENCE_TOPICS:
+                    return topic
+                if pattern is _ZH_YEARS_FIRST and not topic:
+                    prefix = _ZH_DURATION_MODIFIER.sub("", clause[:match.start()])
+                    scope = _ZH_TOPIC_PREFIX.sub("", prefix.strip()).strip(" 的")
+                    if re.sub(r"\s+", "", scope) not in _GENERIC_EXPERIENCE_TOPICS:
+                        return scope
+        for match in _EN_QUANTIFIED_EXPERIENCE.finditer(clause):
+            topic = " ".join((match["topic"] or "").split())
+            if match["scope"] or topic.casefold() not in _EN_GENERIC_EXPERIENCE:
+                return (match["scope"] or topic).strip()
+    return None
+
+
 def requires_proficiency(text: str) -> bool:
     return bool(re.match(r"^(?:需要|要求|必须|需)?\s*(?:精通|熟练掌握)\s*[^，。、；;：:]", text.strip()))
+
+
+_PRODUCTION_AGENT_MINIMUM = re.compile(
+    r"^(?:\d+[.、)]\s*)?(?:过去|最近|近)(?:2|两|二)年内"
+    r"(?:独立(?:/|或)主导|独立|主导)交付(?:过)?(?:≥|>=|至少)(?:3|三)个"
+    r"(?:在)?生产环境运行的(?:AI)?(?:Agent|智能体)项目"
+    r"\((?:含|包含)工具调用、多步推理(?:、|和|及)状态管理\)"
+    r"(?:,能说清踩过的坑和解决方案)?[。.]?$", re.IGNORECASE,
+)
+
+
+def requires_three_production_agents(text: str) -> bool:
+    return bool(_PRODUCTION_AGENT_MINIMUM.fullmatch(re.sub(r"\s+", "", normalize("NFKC", text))))
 
 
 _DEGREE_RANK = {"大专": 1, "专科": 1, "本科": 2, "硕士": 3, "博士": 4}
@@ -268,6 +324,14 @@ def _evaluate_requirement(
     if reason := qualification_review_reason(requirement):
         return _unknown(requirement, reason)
 
+    if requires_three_production_agents(requirement.original_text):
+        return _unknown(requirement, "不能用技能命中或经历原话代替三项独立、近期的生产交付证据。")
+
+    # Extraction may label a duration-bearing requirement as a skill or
+    # constraint. Neither a skill hit nor fuzzy alternative-group evidence proves years.
+    if topic := specialty_experience_topic(requirement.original_text):
+        return _evaluate_experience(profile, requirement, specialty_topic=topic)
+
     if requires_proficiency(requirement.original_text):
         return _evaluate_skill(profile, requirement)
 
@@ -334,6 +398,8 @@ def _evaluate_skill(
 def _evaluate_experience(
     profile: ProfileDetail,
     requirement: JobRequirementDetail,
+    *,
+    specialty_topic: str | None = None,
 ) -> RequirementEligibilityResult:
     minimum = _DEVELOPMENT_EXPERIENCE_MINIMUM.match(requirement.original_text.strip())
     if (minimum is not None and requirement.importance is RequirementImportance.MUST_HAVE
@@ -349,6 +415,9 @@ def _evaluate_experience(
                 reason=(f"已确认总工作年限为 {profile.years_of_experience:g} 年，"
                         f"低于这条开发经验要求的最低 {minimum_years:g} 年。"),
             )
+
+    if specialty_topic is not None:
+        return _unverified_specialty_years(profile, requirement, specialty_topic)
 
     match = _YEAR_REQUIREMENT.search(requirement.original_text)
     if match is None:
@@ -402,6 +471,12 @@ def _evaluate_experience(
             ),
         )
 
+    return _unverified_specialty_years(profile, requirement, topic)
+
+
+def _unverified_specialty_years(
+    profile: ProfileDetail, requirement: JobRequirementDetail, topic: str,
+) -> RequirementEligibilityResult:
     topic_evidence_ids = _topic_evidence_matches(profile, topic)
     if topic_evidence_ids:
         return _result(
@@ -415,7 +490,7 @@ def _evaluate_experience(
         )
     return _unknown(
         requirement,
-        "这是专项经验要求；当前已确认经历里没有足够证据，且不能用总工作年限代替专项年限。",
+        "当前资料不足以核实专项年限，不能用总工作年限代替。",
     )
 
 

@@ -360,8 +360,9 @@ def test_openai_requirement_adapter_uses_flat_provider_schema_and_keeps_backend_
     schema = captured["response_format"]["json_schema"]["schema"]
     skill_schema = schema["$defs"]["_SkillRequirementOutput"]
     other_schema = schema["$defs"]["_OtherRequirementOutput"]
-    assert "oneOf" in json.dumps(schema)
-    assert "discriminator" in json.dumps(schema)
+    items = schema["properties"]["requirements"]["items"]
+    assert len(items["oneOf"]) == 2
+    assert "discriminator" not in items
     assert skill_schema["properties"]["type"]["const"] == "skill"
     assert skill_schema["properties"]["normalizedCapability"]["type"] == "string"
     assert skill_schema["properties"]["normalizedCapability"]["minLength"] == 1

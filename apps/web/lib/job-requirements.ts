@@ -49,7 +49,7 @@ export function jobDescriptionIssue(description: string | null | undefined, capt
   sourceVersion: string | null;
 }): string | null {
   if (capture && (capture.requirementReviewEligible === false || (
-    capture.requirementReviewEligible === null && /^1\.[45]\./.test(capture.sourceVersion ?? "")
+    capture.requirementReviewEligible === null && /^1\.[456]\./.test(capture.sourceVersion ?? "")
   ))) return shortJobDescriptionGuidance;
   // Python's len() counts Unicode code points rather than UTF-16 code units.
   const length = Array.from((description ?? "").trim()).length;

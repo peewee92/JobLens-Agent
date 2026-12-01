@@ -38,7 +38,7 @@ import {
   fetchLegacyWorkspaceAnalysisPlan,
   fetchWorkspaceSavedPreparation,
 } from "@/lib/backend";
-import {actionStatusLabels, actionPurposeLabels} from "@/lib/application-actions";
+import {actionStatusLabels} from "@/lib/application-actions";
 import {currentExecutionActionIds, groupWorkspaceActions} from "@/lib/workspace-analysis-display";
 import type {ApplicationExecutionAction} from "@/lib/contracts";
 import {userFacingErrorCode} from "@/lib/user-facing-errors";
@@ -109,7 +109,6 @@ export default async function ApplicationWorkspacePage({params}: {params: Promis
     }
     const groupedActions = groupWorkspaceActions(actions, overview.workspace.currentAnalysisResultId, currentActionIds);
     const actionDetail = (action: ApplicationExecutionAction) => <>
-      <p>目的：{actionPurposeLabels[action.actionType] ?? "岗位准备"} · 状态：{actionStatusLabels[action.status] ?? "待核实"}</p>
       {action.completionCriteria.length > 0 && <details><summary>查看完成标准</summary><ul>{action.completionCriteria.map((criterion, index) => <li key={index}>{completionCriterionLabel(criterion)}</li>)}</ul></details>}
       {action.sourceRequirementIds.length > 0 && <p className="muted-copy">关联 {action.sourceRequirementIds.length} 条岗位要求。{!action.sourceAnalysisThreadId && <Link href={`/jobs/${encodeURIComponent(job.id)}/prepare`}>核对岗位准备依据</Link>}</p>}
       {currentActionIds?.includes(action.actionId) && action.sourceAnalysisResultId !== overview.workspace.currentAnalysisResultId && <p>本次分析复用了这项行动；原有进度与创建来源保留。</p>}

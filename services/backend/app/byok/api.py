@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 import httpx
 from app.byok.context import ConnectionInput, current_model
 from app.byok.calls import OnceTransport, execution
-from app.byok.transport import validate_url
+from app.byok.transport import ProviderDestinationRejected, validate_url
 from app.demo.sessions import DemoError
 
 router = APIRouter()
@@ -105,7 +105,11 @@ class RecordedTransport(OnceTransport):
         self.record = record
     def handle_request(self, request):
         self.record['attempts'] += 1
-        response = super().handle_request(request)
+        try:
+            response = super().handle_request(request)
+        except ProviderDestinationRejected:
+            self.record.update(attempts=0, errorCode='provider_destination_rejected')
+            raise
         self.record['responseStatus'] = response.status_code
         try:
             usage = response.json().get('usage', {})
@@ -181,7 +185,7 @@ def execute_for(s, kind, command):
         except Exception:
             code = record['responseStatus']
             record['status'] = 'uncertain' if record['attempts'] and code is None else 'failed'
-            record['errorCode'] = {401:'provider_auth_failed',403:'provider_forbidden',402:'provider_payment_required',
+            record['errorCode'] = record['errorCode'] or {401:'provider_auth_failed',403:'provider_forbidden',402:'provider_payment_required',
                 404:'provider_model_or_endpoint_missing',429:'provider_rate_limited'}.get(code, 'provider_request_uncertain' if code is None and record['attempts'] else 'provider_output_invalid')
         return record
 

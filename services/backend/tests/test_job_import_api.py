@@ -70,6 +70,26 @@ def count_rows(session: Session, model: type) -> int:
     return int(session.scalar(select(func.count()).select_from(model)) or 0)
 
 
+def test_reimport_fills_unknown_boss_company_without_overwriting_known_company(api_environment):
+    client, factory = api_environment
+    report = load_report()
+    for raw_company, expected_company, expected_counts in (
+        ("", "公司未采到", (1, 0)),
+        ("示例公司", "示例公司", (0, 1)),
+        ("", "示例公司", (0, 1)),
+    ):
+        report["jobs"][0]["company"] = raw_company
+        response = client.post("/api/v1/job-imports", json=report)
+        assert response.status_code == 201
+        receipt = response.json()
+        assert (receipt["created"], receipt["updated"]) == expected_counts
+        assert receipt["skipped"] == 0
+        with factory() as session:
+            assert count_rows(session, JobORM) == 1
+            assert session.scalar(select(JobORM.company)) == expected_company
+            assert session.scalar(select(JobSourceORM)).source_raw["company"] == raw_company
+
+
 def test_pasted_jobs_without_links_preserve_text_and_reuse_exact_content(api_environment):
     from app.repositories.sqlalchemy_job_query_repository import SqlAlchemyJobQueryRepository
     client, factory = api_environment

@@ -440,6 +440,14 @@ _SYSTEM_PROMPT = """You extract a reviewable career Profile proposal from resume
 Rules:
 - Extract only facts explicitly supported by the resume.
 - Never invent companies, projects, achievements, years, metrics, or skills.
+- yearsOfExperience is only an explicitly stated overall professional duration. Do not
+  fill it with domain, role or project years, or by subtracting dates. If no unique
+  overall duration is stated, use null.
+- Preserve explicitly stated domain durations with their exact wording and evidence
+  spans. Keep qualifiers such as "近", "约", "以上" and "+". Do not upgrade an
+  approximation to a confirmed minimum. If the headline and body use different
+  scopes or qualifiers, quote both separately and flag them for review in warnings;
+  do not reconcile them or state a minimum in the headline.
 - Every Evidence item must include evidenceSpan copied verbatim as one contiguous substring from the resume.
 - Every Skill must reference one or more Evidence keys from the same output.
 - Omit unsupported skills instead of guessing.

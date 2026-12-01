@@ -25,8 +25,8 @@ from app.application.tracing import TraceWrite
 TraceUnitOfWorkFactory = Callable[[], AbstractTraceUnitOfWork]
 
 EXTRACTOR_VERSION = "profile-extractor-v2"
-LOCAL_PARTIAL_EXTRACTOR_VERSION = "profile-extractor-v3-local-partial"
-PROMPT_VERSION = "profile-proposal-v1"
+LOCAL_PARTIAL_EXTRACTOR_VERSION = "profile-extractor-v4-local-duration-review"
+PROMPT_VERSION = "profile-proposal-v2"
 MIN_RESUME_CHARS = 50
 MAX_RESUME_CHARS = 30_000
 

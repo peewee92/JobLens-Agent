@@ -1,7 +1,7 @@
 "use client";
 
 import {useId, useRef, useState} from "react";
-import {actionStatusLabels} from "@/lib/application-actions";
+import {actionPurposeLabels, actionStatusLabels} from "@/lib/application-actions";
 import type {ApplicationExecutionAction} from "@/lib/contracts";
 import {lastPageOffset} from "@/lib/pagination";
 import {ApplicationActionControls} from "./application-action-controls";
@@ -23,14 +23,29 @@ export function WorkspaceTaskList({items, workspaceId, actorId}: {items: Item[];
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<string>();
   const [showDetail, setShowDetail] = useState(false);
+  const [acknowledged, setAcknowledged] = useState<Record<string, {previous: string[]; status: string}>>({});
   const trigger = useRef<HTMLButtonElement | null>(null);
   const savedScroll = useRef(0);
   const detailTitle = useRef<HTMLHeadingElement | null>(null);
-  const matched = items.filter(({action}) => matches(action, filter));
+  const displayed = items.map(item => {
+    const receipt = acknowledged[item.action.actionId];
+    return receipt?.previous.includes(item.action.status)
+      ? {...item, action: {...item.action, status: receipt.status}} : item;
+  });
+  const matched = displayed.filter(({action}) => matches(action, filter));
   const actualOffset = Math.min(offset, lastPageOffset(matched.length, limit));
   const visible = matched.slice(actualOffset, actualOffset + limit);
   const item = visible.find(({action}) => action.actionId === selected) ?? visible[0];
   const selectedId = item?.action.actionId;
+  function acknowledge(actionId: string, previous: string, status: string) {
+    setSelected(current => current ?? actionId);
+    setAcknowledged(current => {
+      const prior = current[actionId];
+      // A second acknowledged change may arrive before the server snapshot catches up to the first.
+      const previousStates = prior?.status === previous ? [...prior.previous, previous] : [previous];
+      return {...current, [actionId]: {previous: previousStates, status}};
+    });
+  }
   function setCategory(value: Filter) {
     setFilter(value);
     setOffset(0);
@@ -56,7 +71,7 @@ export function WorkspaceTaskList({items, workspaceId, actorId}: {items: Item[];
         <div className="jl-choice-group">
           {filters.map(([value, label]) => <label key={value}>
             <input name={radioGroup} type="radio" checked={filter === value} onChange={() => setCategory(value)} />
-            <span>{label} {items.filter(({action}) => matches(action, value)).length}</span>
+            <span>{label} {displayed.filter(({action}) => matches(action, value)).length}</span>
           </label>)}
         </div>
       </fieldset>
@@ -90,7 +105,8 @@ export function WorkspaceTaskList({items, workspaceId, actorId}: {items: Item[];
       <header><Badge tone="info">{actionStatusLabels[item.action.status] ?? "待核对"}</Badge>
         <h3 tabIndex={-1} ref={detailTitle}>{item.action.sourceGapCapability ?? item.action.description}</h3>
         {item.action.sourceGapCapability && <p>{item.action.description}</p>}</header>
-      <ApplicationActionControls workspaceId={workspaceId} actorId={actorId} actions={[item.action]} />
+      <ApplicationActionControls workspaceId={workspaceId} actorId={actorId} actions={[item.action]} onActionSaved={acknowledge} />
+      <p>目的：{actionPurposeLabels[item.action.actionType] ?? "岗位准备"} · 状态：{actionStatusLabels[item.action.status] ?? "待核实"}</p>
       {item.detail}
     </article>}
   </div>;

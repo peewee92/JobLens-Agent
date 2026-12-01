@@ -1,0 +1,67 @@
+name: Web journey
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/web/**'
+      - 'services/backend/**'
+      - 'packages/contracts/**'
+      - 'scripts/demo.py'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.github/workflows/web-journey.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/web/**'
+      - 'services/backend/**'
+      - 'packages/contracts/**'
+      - 'scripts/demo.py'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.github/workflows/web-journey.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: Compare, confirm and recover a saved workspace
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10.33.2'
+          run_install: false
+      - name: Install web dependencies
+        working-directory: apps/web
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium and its system dependencies
+        working-directory: services/backend
+        run: uv run --locked --no-env-file --extra browser playwright install --with-deps chromium
+      - name: Run the synthetic browser journey
+        working-directory: services/backend
+        env:
+          JOBLENS_TEST_PRODUCT_BROWSER: '1'
+          JOBLENS_BROWSER_ARTIFACTS: ${{ runner.temp }}/joblens-browser-failure
+        run: uv run --locked --no-env-file --extra browser pytest -q browser_tests/test_product_demo_browser.py
+      - name: Upload synthetic failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: joblens-browser-failure
+          path: ${{ runner.temp }}/joblens-browser-failure
+          if-no-files-found: ignore
+          retention-days: 7

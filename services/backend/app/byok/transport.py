@@ -8,6 +8,10 @@ import httpx
 from httpcore._backends.sync import SyncBackend
 
 
+class ProviderDestinationRejected(ValueError):
+    """DNS validation stopped the request before any provider connection."""
+
+
 def validate_url(value):
     u = urlsplit(value)
     if (u.scheme != 'https' or not u.hostname or u.username or u.password or u.query or u.fragment
@@ -27,7 +31,7 @@ def public_addresses(host):
             raise ValueError('地址不可用')
         return addresses
     except (OSError, ValueError) as exc:
-        raise ValueError('模型地址必须解析到公共网络，不能使用本机或内网地址') from exc
+        raise ProviderDestinationRejected('模型地址必须解析到公共网络，不能使用本机或内网地址') from exc
 
 
 class PublicNetworkBackend(httpcore.NetworkBackend):
