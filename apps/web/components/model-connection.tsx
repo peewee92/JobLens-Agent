@@ -2,7 +2,7 @@
 import * as Select from "@radix-ui/react-select";
 import Link from "next/link";
 import {useCallback, useEffect, useId, useRef, useState, type FormEvent} from "react";
-import {readModelConnection, type ModelConnectionConfig, type ModelConnectionStatus} from "@/lib/model-connection-read";
+import {describeModelConnectionTest, readModelConnection, type ModelConnectionConfig, type ModelConnectionStatus, type ModelConnectionTestReceipt} from "@/lib/model-connection-read";
 import {Button} from "./ui/button";
 import {PendingIndicator} from "./ui/pending-indicator";
 import {ActionFeedback} from "./ui/patterns";
@@ -118,10 +118,9 @@ export function ModelConnection() {
     try {await fn();} catch {setMessage("未收到处理结果。请先查看已保存状态；不会自动重新调用模型。");}
     finally {requestLock.current = false; setBusy(false);}
   }
-  function describeTest(data: {status: string; attempts: number; inputTokens?: number | null; outputTokens?: number | null}) {
-    const completed = data.status === "completed" || data.status === "failed";
-    setTestDone(completed);
-    setMessage(`测试${data.status === "completed" ? "已完成" : data.status === "failed" ? "未成功" : "结果未确认"} · 请求 ${data.attempts} 次 · 输入 ${data.inputTokens ?? "未知"} / 输出 ${data.outputTokens ?? "未知"} 个模型计量单位。${completed ? "这不代表所有任务的效果。" : "请先查看处理结果；不会重新发送。"}`);
+  function describeTest(data: ModelConnectionTestReceipt) {
+    setTestDone(data.status === "completed" || data.status === "failed");
+    setMessage(describeModelConnectionTest(data));
   }
   async function check(r: Response) {
     const data = await r.json();

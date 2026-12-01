@@ -1,9 +1,37 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {readModelConnection} from "../lib/model-connection-read";
+import {describeModelConnectionTest, readModelConnection} from "../lib/model-connection-read";
 
 const error = (status: number, code: string) => Response.json({error: {code}}, {status});
 const noSession = () => error(410, "demo_session_expired");
+
+test("a provider 403 is not presented as a network failure or a confirmed charge", () => {
+  const message = describeModelConnectionTest({
+    status: "failed", attempts: 1, responseStatus: 403, errorCode: "provider_forbidden",
+    inputTokens: null, outputTokens: null,
+  });
+  assert.match(message, /请求 1 次.*输入 未知.*HTTP 403.*业务空间.*未自动重试/);
+  assert.doesNotMatch(message, /尚未发给|未计费/);
+});
+
+test("a destination rejection and an unconfirmed request are distinct", () => {
+  const rejected = describeModelConnectionTest({status: "failed", attempts: 0, errorCode: "provider_destination_rejected"});
+  const uncertain = describeModelConnectionTest({status: "uncertain", attempts: 1, errorCode: "provider_request_uncertain"});
+  assert.match(rejected, /请求 0 次.*请求尚未发给模型服务/);
+  assert.match(uncertain, /结果未确认.*是否计费.*不会自动重新发送/);
+  assert.doesNotMatch(uncertain, /尚未发给|连接可用/);
+});
+
+test("a successful result keeps known usage; a failed result uses safe copy", () => {
+  assert.match(describeModelConnectionTest({status: "completed", attempts: 1, inputTokens: 6, outputTokens: 0}),
+    /测试已完成.*输入 6 \/ 输出 0.*连接可用/);
+  assert.match(describeModelConnectionTest({
+    status: "failed", attempts: 1, responseStatus: 503, errorCode: "fixtures-only-raw-message",
+  }), /HTTP 503.*未取得可用的测试结果.*未自动重试/);
+  assert.doesNotMatch(describeModelConnectionTest({
+    status: "failed", attempts: 1, responseStatus: 601, errorCode: "fixtures-only-raw-message",
+  }), /fixtures-only|HTTP/);
+});
 
 test("a cold read recovers through one non-cached GET without creating a session", async () => {
   const checks: {path: string; method?: string}[] = [];
