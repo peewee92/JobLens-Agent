@@ -462,7 +462,8 @@ export function CareerAgentHitlPanel({jobs: initialJobs, initialJobId, initialSc
         <Panel className="stack-md">
           <div>
             <h2>确认要准备的岗位</h2>
-            <p className="muted">默认建议最多 3 个；你可调整并确认最多 5 个。只有确认后才会继续能力差距分析，不能直接选择没有有效报告的岗位。</p>
+            <p className="muted">下方保留本次完整排序。预勾选只是本轮的准备草稿，不是推荐上限。你可以从有有效报告的岗位中勾选最多 5 个进入准备，其余岗位以后可以分批处理。</p>
+            <p role="status">本轮已选 {edited.length} / 5 个准备岗位</p>
             {run.targetSuggestionMode === "challenge_only" ? <p className="notice">本次只有挑战／待核实目标，没有优先投入建议。相关基础不代表条件已全部满足，请先查看关键未知。</p> : null}
             <p>请查看每个岗位本次排序所用的已保存匹配依据；报告可帮助你核对支持证据和待确认条件。</p>
             <UnrankedJobs ids={unrankedJobIds} labels={jobLabels} scope={run.requestedJobIds} currentOmissions={currentPreflight?.scope === rankingScope(run.requestedJobIds) ? currentPreflight.omissions : undefined} />
@@ -480,7 +481,7 @@ export function CareerAgentHitlPanel({jobs: initialJobs, initialJobId, initialSc
                       ? Array.from(new Set([...current, jobId])).slice(0, 5)
                       : current.filter((id) => id !== jobId))}
                   />
-                  <span><RankedJobLabel job={job} label={jobLabels[jobId]} jobId={jobId} />{!run.proposedTargetJobIds.includes(jobId) ? " · 非默认建议，请先核对证据与未知" : ""}</span>
+                  <span><RankedJobLabel job={job} label={jobLabels[jobId]} jobId={jobId} />{run.proposedTargetJobIds.includes(jobId) ? " · 草稿预选" : ""}</span>
                 </label>
                 {run.rankedReportRefs?.find(ref => ref.jobId === jobId)?.reportId ? <RankedJobExplanation jobId={jobId} reportId={run.rankedReportRefs.find(ref => ref.jobId === jobId)!.reportId} position={index + 1} /> : null}
                 {run.rankedReportRefs?.find(ref => ref.jobId === jobId)?.reportId ? <Link href={rankedReportHref(jobId, run.rankedReportRefs.find(ref => ref.jobId === jobId)!.reportId, run.threadId)}>查看本次排序使用的匹配依据</Link> : <p className="muted">本次运行未保存可核对的报告引用，请查看岗位详情，不会将最新报告冒充当时依据。</p>}

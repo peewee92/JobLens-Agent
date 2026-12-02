@@ -21,6 +21,7 @@ import {userFacingErrorCode} from "@/lib/user-facing-errors";
 import Link from "next/link";
 import {gapScope, gapScopeHref} from "@/lib/gap-scope";
 import {agentScopeFromProfile, agentScopeHref, jobDetailWithAgentScope} from "@/lib/agent-job-scope";
+import {parsePageOffset} from "@/lib/pagination";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,7 @@ function buildRecommendationReturnHref({
   returnImport,
   returnPrepare,
   afterMatchJobs,
+  recommendationOffset,
 }: {
   focusJob: string | null;
   focusRequirement: string | null;
@@ -59,6 +61,7 @@ function buildRecommendationReturnHref({
   returnImport: string | null;
   returnPrepare: string | null;
   afterMatchJobs: string | null;
+  recommendationOffset: number;
 }): string {
   const query = new URLSearchParams();
   if (focusJob) query.set("focusJob", focusJob);
@@ -72,6 +75,7 @@ function buildRecommendationReturnHref({
   if (returnImport) query.set("returnImport", returnImport);
   if (returnPrepare) query.set("returnPrepare", returnPrepare);
   if (afterMatchJobs) query.set("afterMatchJobs", afterMatchJobs);
+  if (recommendationOffset) query.set("offset", String(recommendationOffset));
   const queryString = query.toString();
   return queryString ? `/recommendations?${queryString}` : "/recommendations";
 }
@@ -186,6 +190,7 @@ export default async function ProfilePage({
         returnImport,
         returnPrepare,
         afterMatchJobs,
+        recommendationOffset: parsePageOffset(params.recommendationOffset),
       })
     : null;
   // The specific job the user is supplementing evidence for; it should be recomputed first on return.

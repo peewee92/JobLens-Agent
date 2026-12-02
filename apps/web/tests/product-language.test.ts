@@ -358,7 +358,7 @@ test("requirement readiness page leads with user decisions and hides technical e
   assert.doesNotMatch(page, /<h2>证据身份<\/h2>/);
 });
 
-test("recommendations page surfaces the MVP Top-N value without fake probability language", async () => {
+test("recommendations page explains batch-local ranks without fake probability language", async () => {
   const page = await source("app/recommendations/page.tsx");
   const backend = await source("lib/backend.ts");
   const profileEditor = await source("components/profile-editor.tsx");
@@ -381,7 +381,9 @@ test("recommendations page surfaces the MVP Top-N value without fake probability
   assert.match(page, /你刚为「/);
   assert.match(page, /排到重新计算的最前面/);
   assert.match(page, /focus-job-/);
-  assert.match(page, /rankedDisplayItems/);
+  assert.match(page, /推荐候选 \{candidateRanks\.size\} 个/);
+  assert.match(page, /序号只代表本批顺序，不是全库排名/);
+  assert.match(page, /投递清单分页/);
   assert.match(page, /blockedDisplayItems/);
   assert.match(page, /data-report-id/);
   assert.match(page, /focusReportId=/);
@@ -443,7 +445,7 @@ test("recommendations page surfaces the MVP Top-N value without fake probability
   assert.match(page, /currentMissingRequirementCount/);
   assert.match(page, /RecommendationFeedback/);
   assert.match(page, /已反馈/);
-  assert.match(page, /还差.*个岗位需要你的真实判断/);
+  assert.match(page, /本批还有.*个岗位可记录你的选择/);
   assert.match(page, /继续完成反馈/);
   assert.match(page, /待反馈/);
   assert.match(page, /已反馈/);

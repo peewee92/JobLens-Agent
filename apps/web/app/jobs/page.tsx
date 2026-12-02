@@ -59,6 +59,7 @@ export default async function JobsPage({searchParams}: {searchParams: Promise<Se
         <div><h2 id="job-list-heading" tabIndex={-1}>岗位列表</h2><p>打开岗位看要求，或快速查看原文。</p></div>
         <div className="jl-inline">
           {page.total > 0 && <Button variant="secondary" asChild><Link href={compareHref}>比较岗位</Link></Button>}
+          {page.total > 0 && <Link href="/recommendations">查看分档投递清单</Link>}
           {addJobHref && <Button asChild><Link href={addJobHref}>添加岗位</Link></Button>}
         </div>
       </div>

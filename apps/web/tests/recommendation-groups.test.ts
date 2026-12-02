@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {groupRecommendationItems, selectDefaultTargetSuggestions, recommendationGroups} from "../lib/match-report";
+import {groupRecommendationItems, rankRecommendationCandidates, recommendationGroups} from "../lib/match-report";
 import type {MatchRecommendation} from "../lib/contracts";
 
 function items(...recommendations: MatchRecommendation[]) {
@@ -18,21 +18,29 @@ test("every report appears once in its evidence-based group; input order is reta
   assert.deepEqual(input.map(x => x.report.recommendation), ["strong", "good", "stretch", "low", "blocked"]);
 });
 
-test("fewer than three supported suggestions stay fewer, never padded with unknown or conflict", () => {
-  assert.deepEqual(selectDefaultTargetSuggestions(items("low", "blocked")), []);
+test("only evidence-based candidates count, without padding or a three-job cutoff", () => {
+  assert.equal(rankRecommendationCandidates(items("low", "blocked")).size, 0);
   const input = items("good", "low", "blocked");
-  assert.deepEqual(selectDefaultTargetSuggestions(input), [input[0]]);
-  const mixed = items("strong", "good", "stretch", "stretch", "low");
-  assert.deepEqual(selectDefaultTargetSuggestions(mixed), mixed.slice(0, 3));
+  assert.deepEqual([...rankRecommendationCandidates(input)], [["report_0", 1]]);
+  const mixed = items("strong", ...Array<MatchRecommendation>(35).fill("good"), "stretch", "stretch", "low", "blocked");
+  const ranks = rankRecommendationCandidates(mixed);
+  assert.equal(ranks.size, 38);
+  assert.deepEqual([...ranks], mixed.slice(0, 38).map(({report}, index) => [report.reportId, index + 1]));
 });
 
 test("challenge-only suggestions remain explicitly challenge, not promoted to priority", () => {
   const input = items("stretch", "low");
   const groups = groupRecommendationItems(input);
   assert.equal(groups.priority.length, 0);
-  assert.deepEqual(selectDefaultTargetSuggestions(input), groups.challenge);
+  assert.deepEqual([...rankRecommendationCandidates(input)], [["report_0", 1]]);
   assert.match(recommendationGroups.challenge.label, /挑战／待核实/);
   assert.match(recommendationGroups.challenge.description, /不代表所有条件已经满足/);
+});
+
+test("priority candidates are numbered before challenge even if a challenge appears first", () => {
+  assert.deepEqual([...rankRecommendationCandidates(items("stretch", "strong", "good", "low"))], [
+    ["report_1", 1], ["report_2", 2], ["report_0", 3],
+  ]);
 });
 
 import {targetSelectionBlockMessage} from "../lib/career-agent-run";

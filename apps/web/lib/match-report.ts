@@ -1,27 +1,5 @@
 import type {MatchRecommendation} from "@/lib/contracts";
 
-export function selectFeedbackDisplayItems<
-  T extends {report: {reportId: string}},
->(
-  items: readonly T[],
-  nextPendingReportId: string | null,
-  limit: number,
-  pinnedReportIds: readonly string[] = [],
-): T[] {
-  const visible = items.slice(0, limit);
-  const requiredIds = [nextPendingReportId, ...pinnedReportIds].filter(
-    (reportId): reportId is string => Boolean(reportId),
-  );
-
-  for (const reportId of requiredIds) {
-    if (visible.some((item) => item.report.reportId === reportId)) continue;
-    const requiredItem = items.find((item) => item.report.reportId === reportId);
-    if (requiredItem) visible.push(requiredItem);
-  }
-
-  return visible;
-}
-
 export const matchRecommendationLabels: Record<MatchRecommendation, string> = {
   strong: "值得优先投",
   good: "值得投",
@@ -72,7 +50,7 @@ export function reportStaleReasonLabel(code: string): string {
 export const recommendationGroups = {
   priority: {label: "优先投入", description: "核心证据支持，没有已确认硬冲突。优先比较这些岗位的投入价值。"},
   challenge: {label: "挑战／待核实", description: "有相关基础，仍有关键未知或差距。可以有选择地尝试，不代表所有条件已经满足。"},
-  insufficient: {label: "证据不足", description: "目前不足以给出积极推荐；可查看要求、核实真实事实和准备方向，不会用来填满目标建议。"},
+  insufficient: {label: "证据不足", description: "目前不足以给出积极推荐；可查看要求、核实真实事实和准备方向，但不计入推荐候选。"},
   blocked: {label: "暂不建议", description: "已确认事实或明确偏好与岗位硬条件冲突。可检查或更正事实，不能用学习承诺替代现有资格。"},
 } as const;
 export type RecommendationGroup = keyof typeof recommendationGroups;
@@ -86,8 +64,11 @@ export function groupRecommendationItems<T extends {report: {recommendation: Mat
   return groups;
 }
 
-export function selectDefaultTargetSuggestions<T extends {report: {recommendation: MatchRecommendation}}>(items: readonly T[]): T[] {
-  return items.filter(({report}) => ["strong", "good", "stretch"].includes(report.recommendation)).slice(0, 3);
+export function rankRecommendationCandidates(
+  items: readonly {report: {reportId: string; recommendation: MatchRecommendation}}[],
+): Map<string, number> {
+  const {priority, challenge} = groupRecommendationItems(items);
+  return new Map([...priority, ...challenge].map(({report}, index) => [report.reportId, index + 1]));
 }
 
 /** Translate known generated copy without changing the frozen reasons or any job quotes. */

@@ -161,6 +161,7 @@ def test_three_job_browser_journey_persists_after_restart(tmp_path):
                         stage = "检查支持、证据不足和明确的年限冲突"
                         page.get_by_role("button", name="比较 2 个岗位", exact=True).click()
                         expect(page.get_by_role("heading", name="确认要准备的岗位")).to_be_visible()
+                        expect(page.get_by_text("本轮已选 1 / 5 个准备岗位", exact=True)).to_be_visible()
                         first = page.get_by_role("region", name="排序第 1 项的依据")
                         expect(first.get_by_role("heading", name="已有支持")).to_be_visible()
                         expect(first.get_by_text("熟练掌握 Python", exact=False)).to_be_visible()
@@ -264,3 +265,73 @@ def test_three_job_browser_journey_persists_after_restart(tmp_path):
                 shutil.copy2(log, artifacts / log.name)
             print(f"失败步骤：{stage}\n复现：{COMMAND}\n诊断：{artifacts}")
             raise
+
+
+def test_recommendation_queue_lists_more_than_three_and_reaches_the_next_batch(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    stage_demo(tmp_path)
+    backend_port, web_port = loopback_ports()
+    data = tmp_path / "synthetic-data"
+    with sync_playwright() as playwright, closing(playwright.chromium.launch()) as browser:
+        expect.set_options(timeout=20_000)
+        with running_demo(tmp_path, data, backend_port, web_port, tmp_path / "queue-launch.log") as origin:
+            # Create synthetic fixtures through the local, offline demo API (no direct DB writes).
+            api = playwright.request.new_context(base_url=f"http://127.0.0.1:{backend_port}/api/v1/")
+            try:
+                def post(path, **payload):
+                    response = api.post(path, data=payload or None)
+                    assert response.ok, f"{path}: HTTP {response.status}: {response.text()}"
+                    return response.json()
+
+                for index in range(51):
+                    # A title outside the confirmed target role stays in the challenge group.
+                    role = "平台运维工程师" if index == 0 else "Python 后端工程师"
+                    job_id = post(
+                        "job-imports/manual", title=f"合成投递队列 {role} {index + 1:02d}",
+                        company="合成测试公司（非真实招聘）",
+                        description=("任职要求：熟练掌握 Python，能够说明真实的服务开发与维护经验。\n"
+                                     "加分项：熟悉 Docker，并能够说明容器部署经验。"),
+                    )["jobId"]
+                    extraction = post(f"jobs/{job_id}/requirement-extractions")
+                    post(f"jobs/{job_id}/requirement-confirmations", actionId=f"queue-check-{index}",
+                         extractionId=extraction["extractionId"], inputHash=extraction["inputHash"],
+                         factsDigest=extraction["factsDigest"], confirmed=True)
+                    post(f"jobs/{job_id}/match-report")
+            finally:
+                api.dispose()
+
+            page = browser.new_page(service_workers="block")
+            try:
+                page.route("**/*", lambda route: route.continue_()
+                           if route.request.url.startswith(origin + "/") else route.abort())
+                page.goto(f"{origin}/jobs")
+                page.get_by_role("link", name="查看分档投递清单").click()
+                expect(page.get_by_text("已有完整匹配 50 个 · 推荐候选 50 个", exact=True)).to_be_visible()
+                first_batch = page.get_by_role("region", name="优先投入", exact=True).get_by_role("article")
+                expect(first_batch).to_have_count(50)
+                fourth = first_batch.filter(has_text="本批候选第 4 位")
+                expect(fourth.get_by_role("link", name="查看为什么")).to_have_attribute(
+                    "href", re.compile(r"/jobs/.+\?reportId=.+"),
+                )
+                expect(first_batch.last).to_contain_text("本批候选第 50 位")
+                pager = page.get_by_role("navigation", name="投递清单分页")
+                pager.get_by_role("link", name="下一页").click()
+                expect(page).to_have_url(f"{origin}/recommendations?offset=50")
+                expect(page.get_by_text("已有完整匹配 4 个 · 推荐候选 2 个", exact=True)).to_be_visible()
+                challenge = page.get_by_role("region", name="挑战／待核实", exact=True)
+                expect(challenge.get_by_role("article")).to_contain_text("本批候选第 2 位")
+                for title in ("TypeScript 工程师", "高级后端工程师"):
+                    card = page.get_by_role("article").filter(has=page.get_by_role("heading", name=title, exact=True))
+                    expect(card).to_be_visible()
+                    expect(card).not_to_contain_text("本批候选第")
+                pager.get_by_role("link", name="上一页").click()
+                expect(first_batch).to_have_count(50)
+                page.goto(f"{origin}/recommendations?offset=100")
+                expect(page.get_by_role("status").filter(has_text="已显示最后一个可用批次")).to_be_visible()
+                expect(page.get_by_text("已有完整匹配 4 个 · 推荐候选 2 个", exact=True)).to_be_visible()
+                with closing(sqlite3.connect((data / "demo.db").as_uri() + "?mode=ro", uri=True)) as db:
+                    for table in ("requirement_calls", "semantic_calls"):
+                        assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,), table
+            finally:
+                page.close()

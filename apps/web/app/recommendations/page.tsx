@@ -7,6 +7,7 @@ import {RecommendationRefresh} from "@/components/recommendation-refresh";
 import {RecommendationRequirementAnalysis} from "@/components/recommendation-requirement-analysis";
 import {RemoteStatusPill} from "@/components/status-pill";
 import {ServiceError} from "@/components/service-error";
+import {Pagination} from "@/components/ui/pagination";
 import {
   BackendApiError,
   fetchJobPage,
@@ -37,17 +38,18 @@ import {
 } from "@/lib/match-improvement-outcome";
 import {
   groupRecommendationItems,
-  selectDefaultTargetSuggestions,
+  rankRecommendationCandidates,
   recommendationGroups,
   recommendationGroupByType,
   matchRecommendationClasses,
   matchRecommendationDescriptions,
   matchRecommendationLabels,
-  selectFeedbackDisplayItems,
 } from "@/lib/match-report";
+import {parsePageOffset, readKnownPage} from "@/lib/pagination";
 import {userFacingErrorCode} from "@/lib/user-facing-errors";
 
 export const dynamic = "force-dynamic";
+const RECOMMENDATION_BATCH_SIZE = 50;
 
 function blockerRequirementTypeLabel(requirementType: RequirementType): string {
   switch (requirementType) {
@@ -110,9 +112,12 @@ export default async function RecommendationsPage({
           .filter((jobId) => /^[A-Za-z0-9_-]{1,120}$/.test(jobId)),
       )).slice(0, 20)
     : [];
+  const requestedOffset = Math.floor(parsePageOffset(params.offset) / RECOMMENDATION_BATCH_SIZE) * RECOMMENDATION_BATCH_SIZE;
   let jobs;
+  let pageAdjusted;
   try {
-    jobs = await fetchJobPage(new URLSearchParams({limit: "50", offset: "0"}));
+    ({page: jobs, adjusted: pageAdjusted} = await readKnownPage(requestedOffset, RECOMMENDATION_BATCH_SIZE, (offset) =>
+      fetchJobPage(new URLSearchParams({limit: String(RECOMMENDATION_BATCH_SIZE), offset: String(offset)}))));
   } catch (caught) {
     const message =
       caught instanceof BackendApiError
@@ -150,7 +155,7 @@ export default async function RecommendationsPage({
   try {
     ranking = await fetchMatchRanking(
       jobs.items.map((job) => job.id),
-      {includeBlocked: true, topN: 50},
+      {includeBlocked: true},
     );
   } catch (caught) {
     const message =
@@ -177,22 +182,8 @@ export default async function RecommendationsPage({
     .map((report) => ({report, job: jobById.get(report.jobId)}))
     .filter((item) => item.job !== undefined);
   const reportGroups = groupRecommendationItems(availableReports);
-  const rankedItems = selectDefaultTargetSuggestions(availableReports);
-  // All readable results stay visible, but low never becomes a default target.
-  const rankedDisplayItems = availableReports
-    .filter(({report}) => report.recommendation !== "blocked")
-    .map((item) => ({...item, rank: rankedItems.findIndex(({report}) => report.reportId === item.report.reportId) + 1}));
-  const displayGroups = groupRecommendationItems(rankedDisplayItems);
-  const blockedCandidates = availableReports.filter(({report}) => report.recommendation === "blocked");
-  const focusBlockedItem = focusJobId
-    ? blockedCandidates.find(({report}) => report.jobId === focusJobId) ?? null
-    : null;
-  let blockedDisplayItems = selectFeedbackDisplayItems(
-    blockedCandidates,
-    null,
-    blockedCandidates.length,
-    focusBlockedItem ? [focusBlockedItem.report.reportId] : [],
-  );
+  const candidateRanks = rankRecommendationCandidates(availableReports);
+  const blockedDisplayItems = reportGroups.blocked;
   let blockerSummary = null;
   try {
     blockerSummary = await fetchMatchBlockerSummary(jobs.items.map((job) => job.id));
@@ -234,7 +225,7 @@ export default async function RecommendationsPage({
     }
   }
 
-  const visibleImpactCandidates = [...rankedDisplayItems, ...blockedDisplayItems]
+  const visibleImpactCandidates = availableReports
     .filter(({report}) => report.jobId !== focusJobId)
     .slice(0, 10);
   const visibleImpactResults = focusJobId
@@ -345,15 +336,9 @@ export default async function RecommendationsPage({
   const feedbackRemainingCount = feedbackCompletedCount === null
     ? null
     : Math.max(availableReports.length - feedbackCompletedCount, 0);
-  const nextFeedbackReportId = feedbackStateAvailable
-    ? availableReports.find(({report}) => feedbackByReportId.get(report.reportId) === null)?.report.reportId ?? null
+  const nextFeedbackReport = feedbackStateAvailable
+    ? availableReports.find(({report}) => feedbackByReportId.get(report.reportId) === null)?.report ?? null
     : null;
-  blockedDisplayItems = selectFeedbackDisplayItems(
-    blockedCandidates,
-    nextFeedbackReportId,
-    blockedCandidates.length,
-    focusBlockedItem ? [focusBlockedItem.report.reportId] : [],
-  );
   const allCurrentReportsRejected = feedbackStateAvailable
     && availableReports.length > 0
     && availableReports.every(({report}) => feedbackByReportId.get(report.reportId)?.decision === "rejected");
@@ -419,8 +404,9 @@ export default async function RecommendationsPage({
   const nextEvidenceImpactRequirementIds = Array.from(new Set(
     nextEvidenceImpactTargets.slice(0, 3).flatMap((target) => target.requirementIds),
   )).slice(0, 20);
+  const continueAtBatch = jobs.offset ? `&recommendationOffset=${jobs.offset}` : "";
   const nextEvidenceProfileHref = nextEvidencePriority
-    ? `/profile?next=/recommendations&focusRequirement=${encodeURIComponent(nextEvidencePriority.requirementType)}&focusJob=${encodeURIComponent(nextEvidenceJobId ?? "")}${nextEvidenceRequirement ? `&focusRequirementId=${encodeURIComponent(nextEvidenceRequirement.requirementId)}` : ""}${nextEvidencePriority.normalizedCapability ? `&focusCapability=${encodeURIComponent(nextEvidencePriority.normalizedCapability)}` : ""}${nextEvidencePriority.examples[0] ? `&focusRequirementText=${encodeURIComponent(nextEvidencePriority.examples[0])}` : ""}${nextEvidenceImpactTargets.length > 0 ? `&focusImpactJobs=${encodeURIComponent(nextEvidenceImpactTargets.slice(0, 3).map((target) => target.jobId).join(","))}` : ""}${nextEvidenceImpactRequirementIds.length > 0 ? `&focusImpactRequirementIds=${encodeURIComponent(nextEvidenceImpactRequirementIds.join(","))}` : ""}${evidenceActionHistory.length > 0 ? `&evidenceActionHistory=${encodeURIComponent(evidenceActionHistory.join(","))}` : ""}#profile-evidence-focus`
+    ? `/profile?next=/recommendations&focusRequirement=${encodeURIComponent(nextEvidencePriority.requirementType)}&focusJob=${encodeURIComponent(nextEvidenceJobId ?? "")}${nextEvidenceRequirement ? `&focusRequirementId=${encodeURIComponent(nextEvidenceRequirement.requirementId)}` : ""}${nextEvidencePriority.normalizedCapability ? `&focusCapability=${encodeURIComponent(nextEvidencePriority.normalizedCapability)}` : ""}${nextEvidencePriority.examples[0] ? `&focusRequirementText=${encodeURIComponent(nextEvidencePriority.examples[0])}` : ""}${nextEvidenceImpactTargets.length > 0 ? `&focusImpactJobs=${encodeURIComponent(nextEvidenceImpactTargets.slice(0, 3).map((target) => target.jobId).join(","))}` : ""}${nextEvidenceImpactRequirementIds.length > 0 ? `&focusImpactRequirementIds=${encodeURIComponent(nextEvidenceImpactRequirementIds.join(","))}` : ""}${evidenceActionHistory.length > 0 ? `&evidenceActionHistory=${encodeURIComponent(evidenceActionHistory.join(","))}` : ""}${continueAtBatch}#profile-evidence-focus`
     : null;
   const recommendationJobTitleById = new Map(
     jobs.items.map((job) => [job.id, job.title] as const),
@@ -467,7 +453,7 @@ export default async function RecommendationsPage({
         <p className="eyebrow">优先投递</p>
         <h1>哪些岗位最值得我先投？</h1>
         <p className="lede">
-          基于你确认过的经历、当前求职偏好和已经生成的完整匹配结果排序。这里只比较有可追溯依据的岗位，不把“匹配分数”当成功概率。
+          用已保存的匹配报告分档整理投递清单。先看优先投入的岗位，再考虑需要核实的挑战岗位。每批按依据排序，不把匹配分数当录用概率。
         </p>
       </section>
 
@@ -712,9 +698,15 @@ export default async function RecommendationsPage({
         </section>
       ) : null}
 
+      <section aria-label="投递清单范围">
+        <p className="muted">按岗位列表分批比较，每页最多 {RECOMMENDATION_BATCH_SIZE} 个岗位。序号只代表本批顺序，不是全库排名；只有已有完整匹配的岗位才会列出结论。</p>
+        {pageAdjusted && <p role="status">原批次已不在岗位列表中，已显示最后一个可用批次。</p>}
+        <Pagination label="投递清单分页" offset={jobs.offset} limit={jobs.limit} count={jobs.items.length} total={jobs.total}
+          href={(offset) => offset ? `/recommendations?offset=${offset}` : "/recommendations"} />
+      </section>
       <div className="result-bar">
-        <span>岗位池 {jobs.total} 个 · 本轮比较前 {jobs.items.length} 个</span>
-        <span>已有完整匹配 {availableReports.length} 个 · 默认目标建议 {rankedItems.length} 个</span>
+        <span>本批岗位 {jobs.items.length} 个</span>
+        <span>已有完整匹配 {availableReports.length} 个 · 推荐候选 {candidateRanks.size} 个</span>
         <span>优先投入 {reportGroups.priority.length} · 挑战／待核实 {reportGroups.challenge.length} · 证据不足 {reportGroups.insufficient.length} · 暂不建议 {reportGroups.blocked.length}</span>
         <span>
           {feedbackCompletedCount === null
@@ -725,11 +717,12 @@ export default async function RecommendationsPage({
 
       {availableReports.length > 0 && feedbackRemainingCount !== null && feedbackRemainingCount > 0 ? (
         <section className="notice">
-          <strong>还差 {feedbackRemainingCount} 个岗位需要你的真实判断</strong>
+          <strong>本批还有 {feedbackRemainingCount} 个岗位可记录你的选择</strong>
           <p>你的反馈会帮助 JobLens 判断推荐是否符合真实求职选择。即使系统当前不建议优先投，也可以记录“感兴趣 / 再看看 / 不考虑”。</p>
-          {nextFeedbackReportId ? (
+          {nextFeedbackReport ? (
             <div className="actions">
-              <Link className="button-secondary" href={`#feedback-${nextFeedbackReportId}`}>
+              <Link className="button-secondary" href={nextFeedbackReport.jobId === focusJobId
+                ? `#focus-job-${focusJobId}` : `#feedback-${nextFeedbackReport.reportId}`}>
                 继续完成反馈 →
               </Link>
             </div>
@@ -747,7 +740,7 @@ export default async function RecommendationsPage({
       {availableReports.length === 0 ? (
         <section className="empty-state">
           <h2>还没有当前资料版本的完整匹配结果</h2>
-          <p>如果你刚更新过职业背景，旧 MatchReport 会自动失效；可以直接重新计算当前输入已准备好的岗位，不需要逐个打开岗位。</p>
+          <p>可以翻页查看其他批次，或重新计算当前输入已准备好的岗位。如果你刚更新过职业资料，旧报告不再用于当前推荐，但仍可从历史中查看。</p>
           <div className="actions">
             <Link className="button-secondary" href="/jobs">查看岗位</Link>
             <Link className="button-ghost" href="/profile?next=/recommendations#profile-evidence">检查我的背景</Link>
@@ -774,21 +767,22 @@ export default async function RecommendationsPage({
         <section className="notice">
           <strong>当前没有值得优先投的已分析岗位</strong>
           <p>{reportGroups.challenge.length > 0
-            ? "本轮能提出的目标只有挑战／待核实岗位，没有优先投入建议。目标建议只来自有相关基础的挑战岗位，请先核实关键未知。"
-            : "当前没有可靠的目标建议。请先查看证据不足或明确硬冲突的原因，核实真实事实和偏好；不会为了填满三个目标而伪造推荐。"}</p>
+            ? "本批只有挑战／待核实候选。请先核实关键未知，再决定是否尝试。"
+            : "本批没有可靠的推荐候选。请先核实证据不足或明确硬冲突的原因，或翻页查看其他批次；不会拿证据不足或有硬冲突的岗位凑数。"}</p>
           <Link className="button-secondary" href="/profile">核实职业资料与求职意向</Link>
         </section>
       ) : null}
 
-      {(["priority", "challenge", "insufficient"] as const).map((group) => displayGroups[group].length > 0 ? (
+      {(["priority", "challenge", "insufficient"] as const).map((group) => reportGroups[group].length > 0 ? (
         <section key={group} aria-label={recommendationGroups[group].label}>
           <div className="section-heading">
-            <h2>{recommendationGroups[group].label}（{displayGroups[group].length}）</h2>
+            <h2>{recommendationGroups[group].label}（{reportGroups[group].length}）</h2>
             <p>{recommendationGroups[group].description}</p>
           </div>
           <div className="job-list">
-          {displayGroups[group].map(({report, job, rank}) => {
+          {reportGroups[group].map(({report, job}) => {
             if (!job) return null;
+            const rank = candidateRanks.get(report.reportId);
             return (
               <article
                 className={job.id === focusJobId ? "job-card focus-job-card" : "job-card"}
@@ -798,7 +792,7 @@ export default async function RecommendationsPage({
               >
                 <div className="job-card-header">
                   <div>
-                    <p className="eyebrow">{rank > 0 ? `目标建议 ${rank} · ` : ""}{recommendationGroups[group].label}</p>
+                    <p className="eyebrow">{rank !== undefined ? `本批候选第 ${rank} 位 · ` : ""}{recommendationGroups[group].label}</p>
                     <h2><Link href={`/jobs/${encodeURIComponent(job.id)}?reportId=${encodeURIComponent(report.reportId)}`}>{job.title}</Link></h2>
                     <p className="company">{job.company}</p>
                   </div>
@@ -1116,7 +1110,7 @@ export default async function RecommendationsPage({
                             <span>{requirement.originalText}</span>
                             <Link
                               className="recommendation-blocker-action"
-                              href={`/profile?next=/recommendations&focusRequirement=${requirement.requirementType}&focusJob=${job.id}#profile-evidence-focus`}
+                              href={`/profile?next=/recommendations&focusRequirement=${requirement.requirementType}&focusJob=${job.id}${continueAtBatch}#profile-evidence-focus`}
                             >
                               去补对应证据 →
                             </Link>
