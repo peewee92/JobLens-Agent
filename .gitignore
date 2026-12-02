@@ -66,3 +66,6 @@ docs/interview-labs.md
 .vercel/
 .next-local-*/
 .tsconfig-local-*.json
+
+# Local acceptance / demo run artifacts
+artifacts/
