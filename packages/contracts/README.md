@@ -43,11 +43,11 @@ Schemas:
 
 领域关系见 `docs/architecture/DOMAIN-MODEL.md`。
 
-### 匹配规则 v2（主流程阶段 2A）
+### 匹配规则版本与历史兼容
 
-`MatchReport.policyVersion` 独立于模型和提示词版本。新响应输出 `match-policy-v4`；旧快照缺字段按 `match-policy-v1` 读取，保留历史原结论，当前排序排除非当前版本。Schema 将此字段设为可选以兼容历史样例，不能因此把缺字段解释为当前版本。v2 的资格 `missing` 仅表示已确认事实不满足（本轮实现总工作年限不足）；缺少技能、教育或专项年限证据为 `conditional`。语义 `not_matched` 表示证据未支持，不是用户能力否定。
+`MatchReport.policyVersion` 独立于模型和提示词版本。新报告采用[后端定义的当前规则版本](../../services/backend/app/application/match_policy_version.py)；旧快照缺字段按 `match-policy-v1` 读取，保留历史原结论。Schema 将此字段设为可选以兼容历史样例；非当前规则的报告不参与当前排序。资格 `missing` 表示已确认事实不满足；缺少技能、教育或专项年限证据是 `conditional`。语义 `not_matched` 表示证据未支持，不是用户能力否定。
 
-### 当前规则 v3（主流程阶段 2B）
+### 求职意向与偏好检查
 
 v3 沿用 v2 的未知／冲突语义，新增 `searchIntentId`、`searchIntentVersion`、`preferenceChecks`。`preference-check.schema.json` 定义单项规则、稳定原因码、用户意向字段与岗位字段引用，示例见 `examples/preference-check.example.json`。资格、语义匹配、完整报告、排序接口消费同一检查结果，不伪造岗位要求标识。v4 对明确的软件研发硬性年限只用已确认总年限判定上界；引用项目实践不等于证明精通。旧报告不重写。
 
@@ -74,7 +74,7 @@ v3 沿用 v2 的未知／冲突语义，新增 `searchIntentId`、`searchIntentV
 | `low` | 证据不足 | 否；仍可查看与反馈 |
 | `blocked` | 暂不建议 | 否 |
 
-- 默认目标建议最多三个，不足三个不补位；显式 `topN` 允许 1–5；人工确认最多五个；单次岗位范围最多五十个。
+- 后端默认目标建议最多三个，不足三个不补位；这是默认草稿的上限，不是投递清单的推荐候选上限。显式 `topN` 允许 1–5；人工确认最多五个；单次岗位范围最多五十个。
 - `career-agent-run-request.schema.json`、`career-agent-resume-request.schema.json`、`career-agent-run-state.schema.json` 与 Python 公开模型由契约同步测试校验，网页状态类型集中于 `lib/contracts.ts`。
 - `targetSuggestionMode=challenge_only` 明确只有挑战目标；`supported` 表示建议中存在 `strong/good`；历史运行缺字段时为 null，不重新解释旧提案。
 - 只有 low 时 `status=blocked/currentStep=target_evidence_insufficient`，仍保存完整排序报告引用，供诊断和恢复校验。

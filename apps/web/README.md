@@ -2,22 +2,26 @@
 
 JobLens 的求职任务工作台。先确认事实和岗位，再比较依据、确认目标、保存材料与执行行动。质量检查页是高级入口，不是普通用户的必经步骤。
 
-首次体验推荐从仓库根目录执行 `python3 scripts/demo.py`，详见[项目入口](../../README.md)。以下是独立启动前后端的开发说明，不会替你迁移真实数据库或授权模型。
+首次体验推荐从仓库根目录运行 `python3 scripts/demo.py`；使用自己的资料请运行 `python3 scripts/local.py`。安装依赖、默认端口和两种模式的区别见[本地启动](../../README.md#本地启动)。以下为独立启动前后端的开发说明，不会替你迁移真实数据库或授权模型。
 
-## Current routes
+## 主要页面
 
 ```text
-/                           工作台与明确下一步
+/                           工作台与下一步
 /profile                    确认职业事实和求职意向；简历草稿为可选入口
 /import                     粘贴岗位或导入采集报告
 /jobs                       岗位列表与筛选
-/jobs/{jobId}               原文、要求核对、匹配依据与逐次模型授权
+/jobs/{id}                  原文、要求核对、匹配依据与逐次模型授权
+/recommendations            优先投递：按批查看岗位和推荐分组
 /agent                      选择岗位、比较已有报告、确认目标和恢复运行
 /agent/analyze              原范围预检；显式启动缺失或过期报告的规则分析
 /agent/results/{threadId}   重开当次保存材料，不以实时计算冒充历史
+/my-analysis                查看保存的分析
 /applications               已有求职工作区
 /applications/{id}          行动、人工状态、事实提案与面试准备
 /quality                    高级质量检查入口
+/sample                     公开合成样本说明
+/connect                    线上自带模型设置（需服务端开启）
 ```
 
 The browser submits Profile/SearchIntent commands and imports to same-origin Next Route Handlers:
@@ -66,10 +70,10 @@ Open:
 
 ```text
 http://127.0.0.1:3000/
-http://127.0.0.1:3000/evals/profile
-http://127.0.0.1:3000/evals/requirements
+http://127.0.0.1:3000/profile
 http://127.0.0.1:3000/import
 http://127.0.0.1:3000/jobs
+http://127.0.0.1:3000/recommendations
 ```
 
 ## 工作台交互
@@ -81,7 +85,7 @@ http://127.0.0.1:3000/jobs
 - 「模型质量检查」只供维护。个人简历和职业事实在「我的背景」核对，岗位要求在岗位详情核对。评测记录区分自动检查、人工审核和已选定的参考标准；技术编号按需展开。
 - 状态地图、样例组件与页面地图只用于离线审稿，不属于应用入口。
 
-### V3 本地验收
+### 历史 V3 本地验收
 
 用独立 SQLite 库、合成 PDF 与岗位文本，在 360、768、1440 px 实际操作了主流程及相关边界。新库主线：核对资料与意向 → 导入岗位 → 分析并核对要求 → 比较并确认目标 → 创建准备工作区。使用离线确定性样本，不接在线模型；不能据此判断真实模型输出质量。
 

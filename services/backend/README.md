@@ -2,12 +2,12 @@
 
 JobLens Agent 的 Python Backend，采用 **模块化单体（Modular Monolith）**。
 
-当前主路径是：确认资料与意向 → 导入真实岗位 → 核对要求与匹配依据 → 排序和人工确认目标 → 保存准备材料 → 工作区行动 → 确认新事实后更新原范围。运行状态、分析快照与业务事实使用同一个主数据库；旧库先验证独立副本，不在服务启动时自动迁移。真实模型默认禁用，新的付费调用必须单独授权。最新验收边界见[主 README](../../README.md#当前验证到哪里)与[路线图](../../docs/roadmap/ROADMAP.md)。
+当前主路径是：确认资料与意向 → 导入真实岗位 → 核对要求与匹配依据 → 排序和人工确认目标 → 保存准备材料 → 工作区行动 → 确认新事实后更新原范围。运行状态、分析快照与业务事实使用同一个主数据库；直接启动 FastAPI 不会自动迁移，使用旧库前先验证独立副本。真实模型默认禁用，新的付费调用必须单独授权。想一起启动前后端，见[本地启动](../../README.md#本地启动)；验收范围见[主 README](../../README.md#当前验证到哪里)与[路线图](../../docs/roadmap/ROADMAP.md)。
 
 <details>
 <summary>早期阶段记录（历史证据，不代表今天的数据库或验收状态）</summary>
 
-当前已完成：P0-1 Job Data Foundation + 最小 Web E2E、Phase 2A 版本化 Profile / Evidence / SearchIntent、Phase 2B Profile Proposal/Eval/Review、Phase 3A 版本化 JobRequirement 事实底座、Phase 3B-1 Requirement Eval Run/Case 持久化、Phase 3B-2 不可变人工 Review / Accepted Baseline，以及 Phase 4 的 Eligibility Gate、Evidence Retrieval v1、guarded Semantic Match v1、transient MatchReport / Recommendation Policy 与 Match Eval v1。Semantic Match prompt 已迭代到 v3：v2 的首轮 blind holdout 为 9/10，v3 进一步约束“表面流程相似 ≠ shared core mechanism”，随后在一套全新的 10-case blind holdout v2 上达到 10/10，workflow/Trace coverage 均为 100%。该结果仍只是质量证据，不是自动 release approval。Requirement 的真实 Provider 20 岗位人工验收仍未完成，因此真实 Match 执行继续由 Match Input Readiness fail-closed；MatchReport 持久化 runtime 已实现但真实数据库 schema 尚未迁移。Phase 5 已具备纯只读 Batch Ranking application use case：组合每岗最新 MatchReport snapshot、当前 SearchIntent.softPreferences 与 Job title/area 元数据，复用确定性 Ranking Policy 返回稳定排序；它不生成新 Match、不调用 Provider/Trace，也不写数据库。
+该阶段已完成：P0-1 Job Data Foundation + 最小 Web E2E、Phase 2A 版本化 Profile / Evidence / SearchIntent、Phase 2B Profile Proposal/Eval/Review、Phase 3A 版本化 JobRequirement 事实底座、Phase 3B-1 Requirement Eval Run/Case 持久化、Phase 3B-2 不可变人工 Review / Accepted Baseline，以及 Phase 4 的 Eligibility Gate、Evidence Retrieval v1、guarded Semantic Match v1、transient MatchReport / Recommendation Policy 与 Match Eval v1。Semantic Match prompt 已迭代到 v3：v2 的首轮 blind holdout 为 9/10，v3 进一步约束“表面流程相似 ≠ shared core mechanism”，随后在一套全新的 10-case blind holdout v2 上达到 10/10，workflow/Trace coverage 均为 100%。该结果仍只是质量证据，不是自动 release approval。Requirement 的真实 Provider 20 岗位人工验收仍未完成，因此真实 Match 执行继续由 Match Input Readiness fail-closed；MatchReport 持久化 runtime 已实现但真实数据库 schema 尚未迁移。Phase 5 已具备纯只读 Batch Ranking application use case：组合每岗最新 MatchReport snapshot、当前 SearchIntent.softPreferences 与 Job title/area 元数据，复用确定性 Ranking Policy 返回稳定排序；它不生成新 Match、不调用 Provider/Trace，也不写数据库。
 
 </details>
 
@@ -20,10 +20,10 @@ JobLens Agent 的 Python Backend，采用 **模块化单体（Modular Monolith�
 
 ```bash
 cd services/backend
-uv sync
+uv sync --locked
 ```
 
-`uv sync` 会创建虚拟环境、按 `pyproject.toml` 安装依赖，并生成 `uv.lock`。
+`uv sync --locked` 会创建虚拟环境，并按仓库提交的 `uv.lock` 安装依赖；锁文件与项目配置不一致时命令会报错，不会重写锁文件。
 
 ## Run
 
