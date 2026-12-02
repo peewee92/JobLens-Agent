@@ -4,6 +4,7 @@ import {createHash} from "node:crypto";
 import {JobDescriptionEditor} from "@/components/job-description-editor";
 import {descriptionSavedQuery} from "@/lib/job-description-save";
 import {publicDemoEnabled} from "@/lib/public-demo";
+import {isPrivateWorkspaceBuild} from "@/lib/workspace-path";
 import type {CareerContextReleaseReadiness} from "@/lib/contracts";
 import {careerContextReleaseBlockerCopy} from "@/lib/career-context";
 import {JobReportComparison} from "@/components/job-report-comparison";
@@ -176,7 +177,7 @@ export default async function JobDetailPage({
   const descriptionIssue = jobDescriptionIssue(job.description, job);
   const hasEnoughDescription = descriptionIssue === null;
   const localProduct = process.env.JOBLENS_LOCAL_PRODUCT === "1";
-  const showFactReview = localProduct && !publicDemoEnabled();
+  const showFactReview = !publicDemoEnabled() && (localProduct || isPrivateWorkspaceBuild());
   const canEditDescription = job.source === "manual" && !publicDemoEnabled();
   const descriptionRevision = canEditDescription ? createHash("sha256").update(job.description ?? "").digest("hex") : null;
   const descriptionHelp = descriptionIssue && canEditDescription

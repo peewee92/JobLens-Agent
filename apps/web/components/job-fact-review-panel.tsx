@@ -3,7 +3,7 @@
 import {useEffect, useState, type FormEvent} from "react";
 import {
   hiringObservationNeedsRecheck, JOB_FACT_CHECKS, jobFactOutcomeLabel, jobFactStorageKey,
-  makeJobFactReview, MAX_FACT_EXCERPT, readJobFactReview, type JobFactKind,
+  makeJobFactReview, MAX_FACT_EXCERPT, readJobFactReview, WRITTEN_FACT_SOURCES, type JobFactKind,
 } from "@/lib/job-fact-review";
 
 export function JobFactReviewPanel({jobId, sourceUrl}: {jobId: string; sourceUrl: string}) {
@@ -25,10 +25,13 @@ function JobFactRow({kind, storageKey}: {kind: JobFactKind; storageKey: string})
   const spec = JOB_FACT_CHECKS[kind];
   const [ready, setReady] = useState(false);
   const [saved, setSaved] = useState<ReturnType<typeof readJobFactReview>>(null);
+  const [draftOutcome, setDraftOutcome] = useState("unknown");
   const [message, setMessage] = useState("");
   useEffect(() => {
     try {
-      setSaved(readJobFactReview(kind, localStorage.getItem(storageKey)));
+      const review = readJobFactReview(kind, localStorage.getItem(storageKey));
+      setSaved(review);
+      setDraftOutcome(review?.outcome ?? "unknown");
       setReady(true);
     } catch { setMessage("当前浏览器不允许保存核对记录。"); }
   }, [kind, storageKey]);
@@ -36,10 +39,15 @@ function JobFactRow({kind, storageKey}: {kind: JobFactKind; storageKey: string})
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const next = makeJobFactReview(kind, String(data.get("outcome") ?? ""), String(data.get("excerpt") ?? ""));
+    const next = makeJobFactReview(kind, draftOutcome, String(data.get("excerpt") ?? ""), new Date(),
+      String(data.get("writtenSource") ?? ""));
     if (!next) {
       setMessage(kind === "hiring"
         ? "请填入与选项一致的原页状态原话，例如「BOSS 原页状态栏｜职位已关闭」。没有明确状态时可保存为待核实。"
+        : draftOutcome === "written"
+        ? kind === "employer"
+          ? "请选择书面来源，并摘录明确写出签劳动合同的公司全称的原话；招聘页公司名不够。"
+          : "请选择书面来源，并摘录同时说明远程办公和长期适用范围的原话；岗位标题或试用期内可远程不够。"
         : "要保存非「待核实」结果，请填写来源标识与支持这项结论的原话。");
       return;
     }
@@ -55,6 +63,7 @@ function JobFactRow({kind, storageKey}: {kind: JobFactKind; storageKey: string})
     <h3>{spec.title}</h3>
     <p>{spec.guidance}</p>
     <p><strong>{jobFactOutcomeLabel(kind, saved?.outcome ?? "unknown")}</strong>
+      {saved?.writtenSource && <> · {WRITTEN_FACT_SOURCES[saved.writtenSource]}</>}
       {saved && <> · 核对时间 <time dateTime={saved.observedAt}>{new Date(saved.observedAt).toLocaleString("zh-CN")}</time></>}
     </p>
     {saved?.excerpt && <blockquote>{saved.excerpt}</blockquote>}
@@ -64,9 +73,13 @@ function JobFactRow({kind, storageKey}: {kind: JobFactKind; storageKey: string})
     <details>
       <summary>{saved ? "更新核对记录" : "填写核对记录"}</summary>
       {ready && <form onSubmit={save}>
-        <p><label>核对结论 <select name="outcome" defaultValue={saved?.outcome ?? "unknown"}>
+        <p><label>核对结论 <select name="outcome" value={draftOutcome} onChange={event => setDraftOutcome(event.target.value)}>
           {Object.entries(spec.options).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label></p>
+        {draftOutcome === "written" && <p><label>书面来源 <select name="writtenSource" defaultValue={saved?.writtenSource ?? ""} required>
+          <option value="">请选择书面来源</option>
+          {Object.entries(WRITTEN_FACT_SOURCES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label></p>}
         <p><label>来源标识与原话 <textarea name="excerpt" maxLength={MAX_FACT_EXCERPT} rows={3}
           placeholder="例如：BOSS 原页状态栏｜职位已关闭" defaultValue={saved?.excerpt ?? ""} /></label></p>
         <button type="submit" className="button-secondary">保存这项核对</button>
