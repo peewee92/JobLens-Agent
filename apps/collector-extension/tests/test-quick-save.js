@@ -300,6 +300,22 @@ test('changed tabs, pending navigations, revised content, and blocked previews n
   assert.equal(p.downloads.length, 0);
 });
 
+test('a recovered draft ignores JSON field order but still rejects changed field values', async () => {
+  const job = capture().job;
+  const restored = Object.fromEntries(Object.entries(job).reverse());
+  const p = popup({ job, stored: { quickSaveDraft: { tabId: 4, generatedAt: new Date().toISOString(), job: restored } } });
+  await p.ready;
+  assert.match(p.get('quickStatus').textContent, /已恢复上次草稿/);
+  p.state.result.job = { ...job, salary: '25-35K' };
+  await p.click('quickSync');
+  assert.equal(p.posts.length, 0);
+  assert.match(p.get('quickStatus').textContent, /内容已变化/);
+  p.state.result.job = job;
+  await p.click('quickSync');
+  assert.equal(p.posts.length, 1);
+  assert.match(p.get('quickStatus').textContent, /新增 1/);
+});
+
 test('unconfirmed sync retains the draft and compatibility JSON; explicit retry can use the development target', async () => {
   const p = popup({ response: new Error('service unavailable') });
   await p.ready;

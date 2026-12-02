@@ -78,8 +78,7 @@
       patterns.push(new RegExp(`(${escapeRegExp(cityName)}(?:市)?(?:[·\\-\\s][\u4e00-\u9fa5]{1,16}){0,3})`));
     }
     patterns.push(
-      /([\u4e00-\u9fa5]{2,10}(?:市)?[·][\u4e00-\u9fa5]{1,16}(?:[·][\u4e00-\u9fa5]{1,16}){0,2})/,
-      /(全国|不限地点|远程办公|居家办公|全远程)/
+      /([\u4e00-\u9fa5]{2,10}(?:市)?[·][\u4e00-\u9fa5]{1,16}(?:[·][\u4e00-\u9fa5]{1,16}){0,2})/
     );
     for (const pattern of patterns) {
       const match = normalized.match(pattern);

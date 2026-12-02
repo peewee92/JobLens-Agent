@@ -236,6 +236,14 @@ const remoteWithEvidence = classify({
   rawText: 'AI 应用开发工程师（可远程） 20-35K 5-10年 本科 远程公司 武汉·洪山区 今日活跃'
 }, recruiterFilterConfig, 'initial');
 assert.strictEqual(remoteWithEvidence.keep, true);
+const interviewOnly = { ...remoteWithEvidence.job, title: 'AI 应用开发工程师（远程面试）', area: '合肥·蜀山区' };
+assert.strictEqual(classify(interviewOnly, { ...recruiterFilterConfig, remotePolicy: 'loose' }).keep, false);
+const requiredOffice = { ...remoteWithEvidence.job, description: '可远程办公，但每周三天到岗。' };
+assert.strictEqual(classify(requiredOffice, recruiterFilterConfig).remote.status, 'rejected');
+assert.strictEqual(classify(requiredOffice, recruiterFilterConfig).keep, false);
+const cityHit = classify({ ...requiredOffice, scopeTypes: ['city', 'remote'], searchCities: ['武汉'] }, recruiterFilterConfig);
+assert.strictEqual(cityHit.keep, true);
+assert.strictEqual(cityHit.remote.matched, false);
 
 const accepted = unknownActivityFlood.map(item => item.job);
 const pendingRemote = Array.from({ length: 45 }, (_, index) => ({
@@ -270,6 +278,6 @@ checkPlan([...accepted.slice(0, 3), ...pendingRemote], 'matched', 40, [3, 37, 0]
 checkPlan([...accepted, ...pendingRemote.slice(0, 2)], 'matched', 40, [39, 1, 21]);
 checkPlan(both, 'remote', 40, [0, 40, 0]);
 checkPlan(accepted, 'remote', 40, [0, 0, 0]);
-assert.strictEqual(planDetailTargets(both, recruiterFilterConfig).targets.length, 40);
+assert.strictEqual(planDetailTargets(both, recruiterFilterConfig).targets.length, 8);
 
 console.log('Runner merge, query relevance and recruiter activity filter tests passed.');

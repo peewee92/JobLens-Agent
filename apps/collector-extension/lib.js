@@ -1,8 +1,31 @@
 (() => {
   'use strict';
 
-  const VERSION = '1.6.8';
+  const VERSION = '1.6.10';
   const MAX_CAPTURED_DESCRIPTION_CHARS = 30_000;
+  const SEARCH_PAGE_LIMIT = 32;
+  const DETAIL_PAGE_LIMIT = 24;
+
+  function uniqueSearchKeywords(input) {
+    const values = Array.isArray(input) ? input : String(input ?? '').split(/\r?\n/);
+    const seen = new Set();
+    return values.map(clean).filter(word => {
+      const key = word.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  function searchBudget(keywordCount, scopeCount, pagesPerQuery, detailPages) {
+    const searchPages = keywordCount * scopeCount * pagesPerQuery;
+    const error = !keywordCount || !scopeCount ? '至少填一个搜索词，并选择城市或全国远程。'
+      : !Number.isInteger(pagesPerQuery) || pagesPerQuery < 1 || pagesPerQuery > 10 ? '每词页数应为 1–10 的整数。'
+      : searchPages > SEARCH_PAGE_LIMIT ? `单轮最多搜索 ${SEARCH_PAGE_LIMIT} 页；请减少关键词、范围或每词页数。`
+      : !Number.isInteger(detailPages) || detailPages < 0 || detailPages > DETAIL_PAGE_LIMIT
+        ? `单轮详情补采应为 0–${DETAIL_PAGE_LIMIT} 页。` : '';
+    return { searchPages, detailPages, error };
+  }
 
   function currentBossJobUrl(value) {
     try {
@@ -290,15 +313,16 @@
     return { ...evidence, salary: preferred.parsed.decodedRaw, salarySource: preferred.source, salaryDecodeFailed: false };
   }
 
-  const REMOTE_NON_WORK_SUFFIX = '(?:监测|控制|运维|支持|服务|诊断|操作|设备|系统|医疗|教学|协助|访问|连接|调试|巡检|调用|桌面)';
-  const REMOTE_STRONG = new RegExp(`(?:全国远程|全远程|纯远程|完全远程)(?!${REMOTE_NON_WORK_SUFFIX})|100%\\s*远程|fully\\s*remote|remote\\s*only`, 'i');
-  const REMOTE_POSITIVE = /(可(?:全)?远程|支持(?:全)?远程|接受(?:全)?远程|远程(?:办公|工作|协作|岗位)|居家办公|在家办公|可居家|不限地点|工作地点不限|全国可办公|全国办公|异地办公|线上办公|work\s*from\s*home|\bwfh\b)/i;
-  const REMOTE_TITLE_POSITIVE = new RegExp(`${REMOTE_POSITIVE.source}|远程(?!${REMOTE_NON_WORK_SUFFIX})|\\bremote\\b`, 'i');
-  const REMOTE_NEGATIVE = /(?:不支持|不接受|不可|不能|拒绝|非)\s*(?:(?:全)?远程(?:办公|工作|协作|岗位)?|居家办公|在家办公|异地办公|线上办公|remote|work\s*from\s*home|\bwfh\b)|必须.{0,5}(?:到岗|坐班|驻场)|需.{0,5}(?:到岗|坐班|驻场)|仅限.{0,8}(?:本地|到岗|坐班)/i;
-
-  function stripRemoteNegativePhrases(value = '') {
-    return clean(String(value ?? '').replace(new RegExp(REMOTE_NEGATIVE.source, 'gi'), ' '));
-  }
+  const REMOTE_HIRING = /(?:远程|线上|视频)\s*(?:视频\s*)?(?:面试|笔试|初试|复试|沟通|培训)|\bremote\s+interview\b/gi;
+  const OPTIONAL_ONSITE = /(?:不需要?|不要求|不必|不用|无[需须]|免)\s*(?:定期|固定|每天|每周)?\s*(?:到岗|坐班|驻场|到办公室|到公司|(?:线下|现场)办公|现场工作)|(?:必须|需要?)?\s*(?:到公司|到场|线下|现场)(?:参加)?(?:面试|笔试|初试|复试)/g;
+  const REMOTE_RESTRICTION = /(?:不支持|不接受|不允许|不提供|不开放|不可|不能|无法|拒绝|禁止|非|仅支持部分)\s*(?:(?:全|异地)?远程(?!面试|支持|部署|控制|运维|调试|服务|操作|监测)(?:办公|工作)?|(?:居家|在家|异地|线上)办公|异地|remote\b|wfh\b)|(?:必须|需要?|须|要求|仅限|每(?:周|月)|定期|其余时间|试用期|入职初期)[^，。；,;\n]{0,18}(?:到岗|坐班|驻场|到办公室|到公司|(?:线下|现场)办公|现场工作)|(?:本地|同城)(?:远程|居家)|(?:远程|居家)(?:办公|工作)?\s*[一二两三四五六七八九十\d]+[天日]|(?:混合办公|固定到岗|(?:线下|现场)办公为主|办公方式\s*[:：]\s*(?:线下|坐班|现场))/i;
+  const REMOTE_UNCERTAIN = /(?:是否|能否|能不能)(?:支持|接受|可)?(?:异地)?远程|远程(?:办公|工作)?(?:需面议|面议|待定|另议|待确认|视情况|需审批)|(?:偶尔|应急|部分)远程办公|(?:仅限|限|只接受|要求)[^，。；,;\n]{0,12}(?:本地|同城|居住|常住)|(?:hybrid|onsite|on-site)\b/i;
+  const WORK_OBJECT = '(?!软件|产品|平台|系统|项目|业务|设备|技术|方案|工具|能力|经验|功能)';
+  const REMOTE_STRONG = new RegExp(`(?:全国远程|全远程|纯远程|完全远程|100%\\s*远程)(?=$|[\\s（()）/、·，,。:：;；+\\-]|办公|工作|岗位|开发工程师|招聘)|\\b(?:fully\\s+remote|remote\\s+only)\\b`, 'i');
+  const REMOTE_WORK = new RegExp(`(?:远程(?:办公|工作)|(?:居家|在家|异地|线上)办公)${WORK_OBJECT}|工作地点不限|全国可办公|\\b(?:work\\s+from\\s+home|wfh)\\b`, 'i');
+  const REMOTE_OFFER = /(?:可|支持|接受)(?:全|异地)?远程(?=$|[\s（()）/、·，,。:：;；+\-])|(?:工作地点|工作方式|办公方式)\s*[:：]\s*(?:远程|居家|不限地点)(?=$|[\s。；，,])/i;
+  const REMOTE_TITLE_MARKER = /^(?:远程|居家远程)\s+|(?:[（(【/·、+\s-])(?:远程|remote|居家远程)(?=$|[）)】/·、+\s-])|远程(?:兼职|全职)|(?:全职|兼职)远程/i;
+  const REMOTE_AREA = /^(?:不限地点|工作地点不限|远程|全国远程|全远程|远程办公|居家办公|异地办公|线上办公)$/i;
 
   function parseRecruiterActivity(value = '') {
     const text = clean(value);
@@ -339,48 +363,36 @@
   }
 
   function detectRemote(input = {}) {
-    const fields = typeof input === 'string'
-      ? { text: input }
-      : {
-          title: input.title,
-          area: input.area,
-          tags: input.tags,
-          rawText: input.rawText,
-          description: input.description
-        };
+    // Search scope, whole-card text and page text are provenance, not work arrangements.
+    const fields = typeof input === 'string' ? { title: input } : {
+      title: input.title, area: input.area, tags: input.tags, description: input.description
+    };
     const sources = [];
-    const negativeSources = [];
-    let fullText = '';
-    let positiveText = '';
+    const restrictions = [];
+    const uncertainties = [];
+    let strong = false;
     for (const [key, value] of Object.entries(fields)) {
-      const decoded = normalizeText(value || '');
-      if (!decoded) continue;
-      fullText += ` ${decoded}`;
-      if (REMOTE_NEGATIVE.test(decoded)) negativeSources.push(key);
-      const positiveCandidate = stripRemoteNegativePhrases(decoded);
-      positiveText += ` ${positiveCandidate}`;
-      const positivePattern = key === 'title' || key === 'tags' || key === 'text'
-        ? REMOTE_TITLE_POSITIVE
-        : REMOTE_POSITIVE;
-      if (REMOTE_STRONG.test(positiveCandidate) || positivePattern.test(positiveCandidate)) sources.push(key);
+      const text = cleanMultiline(value).normalize('NFKC')
+        .replace(REMOTE_HIRING, ' ').replace(OPTIONAL_ONSITE, ' ');
+      if (!text) continue;
+      if (REMOTE_RESTRICTION.test(text)) restrictions.push(key);
+      if (REMOTE_UNCERTAIN.test(text)) uncertainties.push(key);
+      const explicit = key === 'area' ? REMOTE_AREA.test(text) : REMOTE_STRONG.test(text);
+      const offer = key !== 'area' && (REMOTE_WORK.test(text) || REMOTE_OFFER.test(text)
+        || (key === 'title' && REMOTE_TITLE_MARKER.test(text))
+        || (key === 'tags' && text.split(/\s*[/|,、]\s*/).some(tag => REMOTE_AREA.test(tag) || /^remote$/i.test(tag))));
+      if (explicit || offer) sources.push(key);
+      strong ||= explicit;
     }
-    fullText = clean(fullText);
-    positiveText = clean(positiveText);
-
-    const area = normalizeText(fields.area || '');
-    const areaExact = /^(全国|不限地点|工作地点不限|线上|远程)(?:[·\-\s].*)?$/i.test(area);
-    const strong = REMOTE_STRONG.test(positiveText) || areaExact;
-    const positive = sources.length > 0 || areaExact;
-    const negative = REMOTE_NEGATIVE.test(fullText);
-
-    if (strong) {
-      return { matched: true, status: 'confirmed', confidence: 'high', negative, evidence: sources };
+    // The nationwide list must not turn a hybrid or required onsite arrangement into a remote job.
+    if (restrictions.length) {
+      return { matched: false, status: 'rejected', confidence: 'high', negative: true, evidence: restrictions };
     }
-    if (positive) {
-      return { matched: true, status: 'confirmed', confidence: 'medium', negative, evidence: sources };
+    if (uncertainties.length) {
+      return { matched: false, status: 'unknown', confidence: 'low', negative: false, evidence: uncertainties };
     }
-    if (negative) {
-      return { matched: false, status: 'rejected', confidence: 'high', negative: true, evidence: negativeSources };
+    if (sources.length) {
+      return { matched: true, status: 'confirmed', confidence: strong ? 'high' : 'medium', negative: false, evidence: sources };
     }
     return { matched: false, status: 'unknown', confidence: 'low', negative: false, evidence: [] };
   }
@@ -630,6 +642,24 @@
         continue;
       }
 
+      const fullStack = /^(java|python)全栈开发(?:工程师)?$/.exec(compactKeyword);
+      const javaVue = compactKeyword === 'javavue';
+      const stackTitle = javaVue || fullStack?.[1] === 'java' ? /\bjava\b/i : /\bpython\b/i;
+      const uiWork = /前端|\b(?:vue(?:\.js)?|react(?:\.js)?|typescript)\b/i;
+      const stackEvidence = [job.tags, job.description].join(' ');
+      const fullStackMatched = fullStack && (
+        (stackTitle.test(title) && (/全栈/.test(title) || uiWork.test(title)
+          || (/(开发|工程师)/.test(title) && uiWork.test(stackEvidence))))
+        || (/全栈/.test(title) && stackTitle.test(stackEvidence))
+      );
+      if (fullStackMatched || (javaVue && stackTitle.test(title) && /\bvue[23]?\b/i.test([title, stackEvidence].join(' ')))
+        || (compactKeyword === '全栈开发工程师' && /全栈(?:开发|工程师)/.test(title))
+        || (compactKeyword === '前端开发工程师' && /前端(?:开发|工程师)/.test(title))
+        || (compactKeyword === 'fde' && /前线部署/.test(title))) {
+        if (best.score < 55) best = { score: 55, reason: `岗位证据命中搜索方向：${keyword}` };
+        continue;
+      }
+
       let componentMatched = false;
       for (const roleTerm of QUERY_ROLE_TERMS) {
         const compactRole = compactRelevanceText(roleTerm);
@@ -712,6 +742,10 @@
     currentBossJobUrl,
     VERSION,
     MAX_CAPTURED_DESCRIPTION_CHARS,
+    SEARCH_PAGE_LIMIT,
+    DETAIL_PAGE_LIMIT,
+    uniqueSearchKeywords,
+    searchBudget,
     clean,
     cleanMultiline,
     limitText,

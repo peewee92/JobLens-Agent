@@ -3,6 +3,8 @@
 
   const {
     VERSION,
+    uniqueSearchKeywords,
+    searchBudget,
     MAX_CAPTURED_DESCRIPTION_CHARS,
     clean,
     cleanMultiline,
@@ -95,6 +97,8 @@
     return {
       ...config,
       selectedCities,
+      keywords: uniqueSearchKeywords(config.keywords),
+      remotePolicy: config.remotePolicy === 'cardOnly' ? 'cardOnly' : 'cardOrDetail',
       scopes: {
         ...config.scopes,
         cities: selectedCities.length > 0,
@@ -428,7 +432,6 @@
       cityCode: searchCityCodes[0] || next.cityCode || previous.cityCode || '',
       cityOrder: Math.min(Number(previous.cityOrder ?? 9999), Number(next.cityOrder ?? 9999)),
       ...mergeSalary(previous, next),
-      remoteMatched: previous.remoteMatched || next.remoteMatched,
       recruiterActive: next.recruiterActive || previous.recruiterActive,
       detailAttempted: previous.detailAttempted || next.detailAttempted,
       detailSucceeded: previous.detailSucceeded || next.detailSucceeded,
@@ -521,42 +524,25 @@
       return { keep: false, pendingDetail: false, reason, job, salary, remote, recruiterActivity };
     }
 
-    // 全国范围仍需卡片或正文证据；活跃度未核实不单独占用详情名额。
-    if (isRemoteJob(job) && config.remotePolicy === 'cardOrDetail' && !remote.matched && remote.status !== 'rejected'
-      && (phase === 'initial' || phase === 'salary-detail') && config.detailMode !== 'off') {
-      return {
-        keep: false,
-        pendingDetail: true,
-        reason: isOnsiteArea(job.area) ? '待详情页确认远程（卡片为线下城市）' : '待详情页确认远程',
-        job,
-        salary,
-        remote,
-        recruiterActivity
-      };
-    }
-
-    if (isCityJob(job) && !isRemoteJob(job)) {
+    // A city hit still qualifies for that city when it also appeared in the nationwide search.
+    if (isCityJob(job)) {
       return { keep: true, pendingDetail: false, reason: '通过', job, salary, remote, recruiterActivity, recruiterActivityUnverified };
     }
 
     if (isRemoteJob(job)) {
-      if (config.remotePolicy === 'loose') {
+      if (config.remotePolicy === 'cardOrDetail' && !remote.matched && remote.status !== 'rejected'
+        && (phase === 'initial' || phase === 'salary-detail') && config.detailMode !== 'off') {
         return {
-          keep: true,
-          pendingDetail: false,
-          reason: remote.matched ? '通过' : '宽松保留待人工确认',
-          job,
-          salary,
-          remote,
-          recruiterActivity,
-          recruiterActivityUnverified
+          keep: false, pendingDetail: true,
+          reason: isOnsiteArea(job.area) ? '待详情页确认远程（卡片为线下城市）' : '待详情页确认远程',
+          job, salary, remote, recruiterActivity
         };
       }
       if (remote.matched) {
         return { keep: true, pendingDetail: false, reason: '通过', job, salary, remote, recruiterActivity, recruiterActivityUnverified };
       }
       if (remote.status === 'rejected') {
-        return { keep: false, pendingDetail: false, reason: '明确不支持远程', job, salary, remote, recruiterActivity };
+        return { keep: false, pendingDetail: false, reason: '明确不支持全国远程或要求到岗', job, salary, remote, recruiterActivity };
       }
       if (config.remotePolicy === 'cardOrDetail' && !job.detailAttempted) {
         return { keep: false, pendingDetail: false, reason: '未识别远程标记（详情未补采）', job, salary, remote, recruiterActivity };
@@ -1019,42 +1005,6 @@
     throw lastError || new Error('无法连接到 BOSS 页面');
   }
 
-  async function waitForVerification(meta, type = 'SCRAPE_PAGE') {
-    log('需要人工登录或完成安全验证。请在 BOSS 标签页处理，插件不会尝试绕过。');
-    let finished = false;
-    let timer;
-    const deadline = new Promise((_, reject) => {
-      timer = setTimeout(() => {
-        reject(Object.assign(new Error('等待人工验证超时'), { code: 'verification_timeout' }));
-      }, 600_000);
-    });
-    const poll = async () => {
-      await chrome.tabs.update(state.jobTabId, { active: true }).catch(() => {});
-      while (!finished && !state.aborted) {
-        await delay(5_000);
-        if (finished || state.aborted) break;
-        const result = await sendToJobTab({ type, meta }, 1).catch(() => null);
-        if (finished || state.aborted) break;
-        if (!result || result.blocked || result.error) continue;
-        const ready = type === 'SCRAPE_DETAIL'
-          ? Boolean(result.collectedAt)
-          : ['read', 'no_results'].includes(result.pageState)
-            && (result.observedPage == null || result.observedPage === meta.page);
-        if (ready) {
-          log('页面已可读取，继续运行。');
-          return result;
-        }
-      }
-      throw new Error('用户已停止任务');
-    };
-    try {
-      return await Promise.race([poll(), deadline]);
-    } finally {
-      finished = true;
-      clearTimeout(timer);
-    }
-  }
-
   function recordSearchPage(result, meta, history, scopeSeen) {
     const observedPage = result?.observedPage ?? null;
     const row = {
@@ -1192,14 +1142,16 @@
 
   async function collectSearchPages(config) {
     const tasks = buildTasks(config);
-    const pagesPerQuery = Number(config.pagesPerQuery || 1);
-    const total = tasks.length * pagesPerQuery;
+    const pagesPerQuery = Number(config.pagesPerQuery ?? 1);
+    const { searchPages: total, error } = searchBudget(tasks.length, 1, pagesPerQuery,
+      config.detailMode === 'off' ? 0 : Number(config.detailLimit ?? 8));
+    if (error) throw new Error(error);
     state.searchPageLimit = total;
     el('progress').max = total;
     el('summary').textContent = `共 ${tasks.length} 组搜索，最多加载 ${total} 页。`;
     log(`v${VERSION}：启用稳定去重合并、BOSS 私有字体薪资解码、字段来源诊断和详情补采。`);
 
-    const tab = await chrome.tabs.create({ url: 'https://www.zhipin.com/', active: true });
+    const tab = await chrome.tabs.create({ url: 'about:blank', active: true });
     state.jobTabId = tab.id;
     let completed = 0;
     let consecutiveUnread = 0;
@@ -1235,7 +1187,6 @@
           if (state.aborted) throw new Error('用户已停止任务');
           failureStage = 'message_failed';
           result = await sendToJobTab({ type: 'SCRAPE_PAGE', meta });
-          if (result?.blocked) result = await waitForVerification(meta, 'SCRAPE_PAGE');
         } catch (error) {
           if (state.aborted || result?.blocked) interruption = error;
           else result = { error: true, issue: error?.code === 'navigation_timeout' ? error.code : failureStage };
@@ -1275,6 +1226,11 @@
         el('summary').textContent = `搜索进度 ${completed}/${total}，累计原始 ${state.jobs.length} 条。`;
 
         if (interruption) throw interruption;
+        if (outcome.status === 'blocked') {
+          state.searchStopReason = 'site_verification_required';
+          log('站点要求登录、安全验证或限制访问。本轮已停止，不会自动继续搜索或补采。');
+          return;
+        }
         consecutiveUnread = unreadSearchPage(outcome) ? consecutiveUnread + 1 : 0;
         if (consecutiveUnread >= MAX_CONSECUTIVE_UNREAD_PAGES && completed < total) {
           state.searchStopReason = 'consecutive_unread_pages';
@@ -1349,7 +1305,7 @@
   }
 
   function planDetailTargets(uniqueJobs, config) {
-    const limit = Math.max(0, Math.floor(Number(config.detailLimit ?? 40)));
+    const limit = Math.max(0, Math.floor(Number(config.detailLimit ?? 8)));
     if (config.detailMode === 'off' || !limit) return { targets: [], deferredAccepted: 0 };
     const byUrl = new Map();
     for (const rawJob of uniqueJobs) {
@@ -1406,10 +1362,10 @@
         await waitForTabComplete(state.jobTabId, job.url);
         await delay(1_100);
         const meta = { url: job.url, title: job.title, scope: job.scope };
-        let detail = await sendToJobTab({ type: 'SCRAPE_DETAIL', meta });
+        const detail = await sendToJobTab({ type: 'SCRAPE_DETAIL', meta });
         if (detail?.blocked) {
           state.detailStats.blocked += 1;
-          detail = await waitForVerification(meta, 'SCRAPE_DETAIL');
+          throw Object.assign(new Error('站点要求登录、安全验证或限制访问'), { code: 'site_verification_required' });
         }
         if (!detail?.collectedAt || detail.error) throw new Error(detail?.error || '未读到岗位详情');
         if (detail.url && detail.url !== job.url) throw new Error('详情链接与列表岗位不一致');
@@ -1450,9 +1406,9 @@
         });
         log(`详情补采失败：${job.title} · ${error?.message || error}`);
         if (state.aborted) throw new Error('用户已停止任务');
-        if (error?.code === 'verification_timeout') {
+        if (error?.code === 'site_verification_required') {
           state.detailStats.stopReason = error.code;
-          log(`人工验证超时，停止打开新详情，保留已有结果；${detailCoverage().detailTargetsUnattempted} 条计划内详情未尝试。`);
+          log(`站点要求验证，停止打开新详情，保留已有结果；${detailCoverage().detailTargetsUnattempted} 条计划内详情未尝试。`);
           break;
         }
       }
@@ -1532,6 +1488,7 @@
   async function run() {
     const { pendingConfig } = await chrome.storage.local.get('pendingConfig');
     if (!pendingConfig) throw new Error('没有读取到配置，请从插件弹窗重新开始。');
+    await chrome.storage.local.remove('pendingConfig');
     state.config = normalizeRuntimeConfig({ ...pendingConfig, version: VERSION });
 
     await collectSearchPages(state.config);
@@ -1558,7 +1515,7 @@
     const statistics = buildStatistics(finalJobs, uniqueScopedJobs);
     const diagnostics = buildDiagnostics(state.jobs, uniqueScopedJobs, classified, finalJobs, state.config, statistics);
     renderDiagnostics(diagnostics);
-    const hasUnread = state.pageStats.some(unreadSearchPage);
+    const hasUnread = state.pageStats.some(row => unreadSearchPage(row) || row.status === 'blocked');
     const paginationUnverified = state.pageStats.some(row => row.issue === 'pagination_unverified');
     const followupNumberUnverified = diagnostics.searchCoverage.some(row => row.followup.pagesWithUnverifiedNumber);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -1567,9 +1524,11 @@
     state.latestDiagnostic = { filename: diagnosticFilename, json: diagnosticJson };
     el('diagnostics').disabled = false;
     if (!state.jobs.length && hasUnread) {
-      const message = '采集失败：没有读到岗位卡片，且存在无法确认的搜索页。只导出诊断，不覆盖上次结果。';
+      const message = state.searchStopReason === 'site_verification_required'
+        ? '站点要求验证，本轮已停止。没有读到岗位，只导出诊断，不覆盖上次结果。'
+        : '采集失败：没有读到岗位卡片，且存在无法确认的搜索页。只导出诊断，不覆盖上次结果。';
       el('summary').textContent = message;
-      document.title = '采集失败：未读到岗位列表';
+      document.title = state.searchStopReason === 'site_verification_required' ? '已停止：站点要求验证' : '采集失败：未读到岗位列表';
       log(message);
       log('请在 BOSS 标签页确认是否显示主岗位列表；需要登录或验证时请手工处理。能看到列表后，先用一个关键词、一页试跑。');
       await dataDownload(diagnosticFilename, 'application/json', diagnosticJson, false);
@@ -1629,8 +1588,10 @@
     el('json').disabled = false;
     el('requirementReview').disabled = false;
     const reviewGate = requirementReviewDataset.qualityGate;
-    const completion = hasUnread || paginationUnverified ? '部分完成（搜索覆盖不完整）'
-      : state.detailStats.stopReason ? '部分完成（详情验证超时）'
+    const completion = [state.searchStopReason, state.detailStats.stopReason].includes('site_verification_required')
+      ? '部分完成（站点要求验证，已停止）'
+      : hasUnread || paginationUnverified ? '部分完成（搜索覆盖不完整）'
+      : state.detailStats.stopReason ? '部分完成（详情中断）'
         : followupNumberUnverified ? '完成（有后续页码未核实）'
         : confirmedEmpty ? '完成（站点明确无结果）' : '完成';
     el('summary').textContent = `${completion}：最终 ${finalJobs.length} 条，完整 JD ${diagnostics.counts.fullJd} 条，Requirement 验收样本 ${reviewGate.selectedCount}/${reviewGate.requiredSampleSize}（${reviewGate.status}）。`;

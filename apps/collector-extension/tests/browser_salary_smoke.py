@@ -2,6 +2,7 @@
 from base64 import b64encode
 from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -14,6 +15,7 @@ from playwright.sync_api import expect, sync_playwright
 
 EXTENSION = Path(__file__).resolve().parents[1]
 BOSS = "https://www.zhipin.com"
+VERSION = json.loads((EXTENSION / "manifest.json").read_text())["version"]
 STANDARD = "0123456789"
 ROTATED = "1250436879"
 INVALID = "0220456779"
@@ -77,7 +79,16 @@ def fixture(route):
     url = urlparse(route.request.url)
     if url.path == "/web/geek/jobs":
         query = parse_qs(url.query)["query"][0]
-        if query == "双字体":
+        if query == "办公样本 远程":
+            cards = "".join(card(identity, title, "20-30K", "sans-serif", "legacy").replace(
+                "</article>", '<span class="job-area">合肥·蜀山区</span></article>'
+            ) for identity, title in (
+                ("remotework1", "全栈开发工程师（可远程办公）"),
+                ("remoteinterview1", "前端开发工程师（远程面试）"),
+                ("remoteonsite1", "Java 全栈开发（须到岗，混合办公）"),
+            ))
+            body = f'<input value="{query}"><main class="job-list-box">{cards}</main>'
+        elif query == "双字体":
             content = "".join(card(identity, title, salary, face, "modern") for identity, title, salary, face in (
                 ("sampleA1", "标准编码", encode("11-20K", STANDARD), "SalaryA"),
                 ("sampleB1", "轮换编码", encode("15-25K", ROTATED), "SalaryB"),
@@ -98,11 +109,94 @@ def fixture(route):
         salary = encode("15-25K", ROTATED)
         body = (f'<header class="job-banner"><h1>轮换编码</h1><span class="company-name">示例公司</span>'
                 f'<span class="salary" style="font-family:SalaryB">{salary}</span></header>'
-                '<main class="job-detail-section"><div class="job-sec-text">岗位职责：设计与维护可观测服务。'
-                '任职要求：能使用 Python 构建检索应用并编写测试。</div></main>')
+                '<main class="job-detail-section"><div class="job-sec-text">岗位职责：设计与维护可观测服务，'
+                '负责检索服务的接口开发，设计数据清洗与索引更新流程，推动日志和指标规范落地，'
+                '协同测试团队分析接口错误与响应时间，编写部署说明并维护上线检查表。'
+                '负责建立数据质量检查规则、定期检查线上日志并复核问题修复的结果。'
+                '任职要求：能使用 Python 构建检索应用并编写测试，熟悉关系型数据库和接口设计，'
+                '能清晰记录关键技术决策，具备排查线上故障与改善服务稳定性的经验。'
+                '能说明如何设置回归测试并使用性能数据评估方案。'
+                '加分项：了解全文索引，能编写服务监控和告警脚本，并掌握容器化部署的基本操作。</div></main>')
     else:
         body = "JobLens browser test fixture, not BOSS"
     route.fulfill(content_type="text/html; charset=utf-8", body=html(body))
+
+
+def verify_popup_layout(popup):
+    popup.set_viewport_size({"width": 560, "height": 600})
+    expect(popup.get_by_role("tab", name="找岗位")).to_have_attribute("aria-selected", "true")
+    expect(popup.locator("#taskEstimate")).to_contain_text("最多 9 个搜索页 + 8 个详情页")
+    assert len(popup.locator("#keywords").input_value().splitlines()) == 9
+    assert popup.evaluate("""() => {
+        const panel = document.querySelector('.popup');
+        const box = panel.getBoundingClientRect();
+        const style = getComputedStyle(panel);
+        return box.left >= 4 && innerWidth - box.right >= 4
+            && ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius',
+                'borderBottomRightRadius'].every(corner => parseFloat(style[corner]) >= 16)
+            && style.backgroundColor !== getComputedStyle(document.documentElement).backgroundColor;
+    }""")
+    assert popup.evaluate("""() => {
+        const rect = selector => document.querySelector(selector).getBoundingClientRect();
+        return rect('.keyword-editor').top - rect('.preset-row').bottom === 12
+            && rect('#keywords').top - rect('#keywordPreset').bottom >= 12;
+    }""")
+    for size in ((560, 600), (560, 480)):
+        popup.set_viewport_size(dict(zip(("width", "height"), size)))
+        assert popup.evaluate("""() => {
+            const {clientHeight, scrollHeight, clientWidth, scrollWidth} = document.documentElement;
+            return scrollHeight === clientHeight && scrollWidth === clientWidth && !scrollY
+                && ['#keywordPreset', '#keywords', '#selectedCities', '#remote',
+                    '#taskEstimate', '#start'].every(id => {
+                    const {top, bottom} = document.querySelector(id).getBoundingClientRect();
+                    return top >= 0 && bottom <= innerHeight;
+                });
+        }"""), size
+        assert popup.locator("#keywords").evaluate("(node) => node.scrollHeight <= node.clientHeight + 1"), size
+
+    # Narrow/short window: only the content area scrolls; it never overlaps the action area.
+    popup.set_viewport_size({"width": 380, "height": 360})
+    assert popup.locator(".search-body").evaluate("(node) => node.scrollHeight > node.clientHeight")
+    popup.locator("#openCityPicker").scroll_into_view_if_needed()
+    assert popup.evaluate("""() => {
+        const body = document.querySelector('.search-body');
+        const start = document.querySelector('#start').getBoundingClientRect();
+        return body.scrollTop > 0 && body.getBoundingClientRect().bottom < start.top
+            && start.bottom <= innerHeight && !scrollY;
+    }""")
+    popup.set_viewport_size({"width": 560, "height": 600})
+
+    before = popup.locator("#keywords").input_value()
+    popup.locator("#keywordPreset").select_option("aiProductDelivery")
+    expect(popup.locator("#keywords")).to_have_value(before)
+    popup.locator("#keywords").fill("未提交草稿")
+    popup.locator("#openSettings").click()
+    expect(popup.get_by_role("tab", name="筛选设置")).to_be_focused()
+    popup.locator("#minSalaryK").fill("16")
+    popup.get_by_role("tab", name="筛选设置").press("ArrowRight")
+    expect(popup.locator("#quickCapture")).to_be_visible()
+    popup.get_by_role("tab", name="快存").press("End")
+    expect(popup.locator("#resultSummary")).to_contain_text("还没有可查看的搜索结果")
+    popup.locator("#downloadJson").click()
+    expect(popup.locator("#resultStatus")).to_contain_text("还没有完整报告")
+    popup.get_by_role("tab", name="上次结果").press("Home")
+    expect(popup.locator("#filterSummary")).to_contain_text("16K")
+    expect(popup.locator("#keywordPreset")).to_have_value("aiProductDelivery")
+    expect(popup.locator("#keywords")).to_have_value("未提交草稿")
+    popup.locator("#openCityPicker").press("Enter")
+    expect(popup.locator("#citySearch")).to_be_focused()
+    expect(popup.locator("#start")).to_be_hidden()
+    popup.locator("#citySearch").fill("上海")
+    city = popup.locator("#cityList").get_by_role("button", name="上海")
+    city.press("Space")
+    expect(city).to_be_focused()
+    expect(city).to_have_attribute("aria-pressed", "true")
+    city.press("Escape")
+    expect(popup.locator("#openCityPicker")).to_be_focused()
+    expect(popup.locator("#selectedCities")).to_contain_text("上海")
+    expect(popup.locator("#keywords")).to_have_value("未提交草稿")
+    assert not popup.evaluate("async () => (await chrome.storage.local.get('lastConfig')).lastConfig")
+    print("Chromium: 12 px gap, all 9 keywords and search controls in the first screen, compact layout, keyboard and drafts passed.")
 
 
 def run():
@@ -117,6 +211,7 @@ def run():
         browser.route(BOSS + "/**", fixture)
         popup = browser.pages[0]
         popup.goto(base + "/popup.html")
+        verify_popup_layout(popup)
         popup.evaluate("""async () => chrome.storage.local.set({pendingConfig: {
             version: chrome.runtime.getManifest().version, selectedCities:[{code:'101200100',name:'武汉'}],
             keywords:['双字体','旧列表'], pagesPerQuery:1, minSalaryK:14, minRelevanceScore:0,
@@ -148,8 +243,8 @@ def run():
         assert diagnostics["salaryDecodeMismatchSamples"][0]["actual"] == "15-25K"
         assert "learnedDigitMap" not in diagnostics
         assert len(stored["report"]["jobs"]) == 2
-        assert stored["report"]["version"] == "1.6.8"
-        assert "v1.6.8-" in stored["jsonFilename"]
+        assert stored["report"]["version"] == VERSION
+        assert f"v{VERSION}-" in stored["jsonFilename"]
 
         detail = browser.new_page()
         detail.goto(BOSS + "/job_detail/sampleB1.html")
@@ -160,7 +255,74 @@ def run():
         }""", detail.url)
         assert quick["status"] == "preview" and quick["job"]["salary"] == "15-25K"
         assert quick["job"]["salaryFontMaps"] == [ROTATED]
-        print("Chromium: 7 rows across modern/legacy lists, 2 verified fonts, 3 fail-closed rows, exports and quick preview passed.")
+        popup.get_by_role("tab", name="快存").click()
+        detail.bring_to_front()
+        popup.locator("#quickCapture").evaluate("(button) => button.click()")
+        expect(popup.locator("#quickJobTitle")).to_have_text("轮换编码")
+        expect(popup.locator("#quickDescription")).to_have_value(re.compile("岗位职责.*维护", re.S))
+        expect(popup.locator("#quickDescription")).to_have_attribute("readonly", "")
+        expect(popup.locator("#quickSync")).to_be_enabled()
+        expect(popup.locator("#quickStatus")).to_contain_text("尚未同步")
+        assert not popup.evaluate("async () => (await chrome.storage.local.get('quickSaveReceipt')).quickSaveReceipt")
+        popup.reload()
+        popup.get_by_role("tab", name="快存").click()
+        expect(popup.locator("#quickStatus")).to_contain_text("已恢复上次草稿")
+        popup.evaluate("""() => { window.fetch = async (url, options) => {
+            if (url !== 'http://127.0.0.1:8102/api/v1/job-imports' || options.method !== 'POST') throw new Error('Unexpected request');
+            const {jobs, version} = JSON.parse(options.body);
+            if (jobs.length !== 1 || jobs[0].title !== '轮换编码' || version !== chrome.runtime.getManifest().version) {
+                throw new Error('Unexpected report');
+            }
+            return Response.json({importId:'imp_offline_quick', received:1, created:1, updated:0, skipped:0, errors:[]});
+        }; }""")
+        detail.bring_to_front()
+        popup.locator("#quickSync").evaluate("(button) => button.click()")
+        expect(popup.locator("#quickStatus")).to_contain_text("新增 1")
+        expect(popup.locator("#quickOpenImport")).to_be_visible()
+        print("Chromium: 7 rows, 2 verified fonts, 3 fail-closed rows, exports and restored quick-save draft passed.")
+
+        popup.reload()
+        popup.get_by_role("tab", name="上次结果").click()
+        expect(popup.locator("#resultSummary")).to_contain_text("最终 2")
+        with popup.expect_download() as report_download:
+            popup.locator("#downloadJson").click()
+        assert json.loads(Path(report_download.value.path()).read_text())["version"] == VERSION
+        popup.get_by_role("tab", name="找岗位").click()
+        expect(popup.locator("#taskEstimate")).to_contain_text("最多 9 个搜索页 + 8 个详情页")
+        expect(popup.locator("#remote")).not_to_be_checked()
+        popup.locator("#keywords").fill("\n".join(f"测试词{i}" for i in range(33)))
+        popup.locator("#start").click()
+        expect(popup.locator("#status")).to_contain_text("单轮最多搜索 32 页")
+        assert not popup.evaluate("async () => (await chrome.storage.local.get('pendingConfig')).pendingConfig")
+        popup.locator("#keywordPreset").select_option("aiProductDelivery")
+        popup.locator("#useKeywordTemplate").click()
+        expect(popup.locator("#keywords")).to_have_value(re.compile("AI 产品经理.*FDE", re.S))
+        popup.locator("#keywordPreset").select_option("general")
+        popup.locator("#useKeywordTemplate").click()
+        expect(popup.locator("#keywords")).to_have_value(re.compile("Java 全栈开发.*Python 全栈开发.*产品经理", re.S))
+        expect(popup.locator("#keywords")).not_to_have_value(re.compile("AI 应用开发|FDE"))
+        assert not popup.evaluate("async () => (await chrome.storage.local.get('pendingConfig')).pendingConfig")
+        popup.locator("#keywords").fill("办公样本")
+        popup.locator("#remote").check()
+        popup.locator("#selectedCities .chip-remove").click()
+        popup.get_by_role("tab", name="筛选设置").click()
+        popup.locator(".advanced-settings summary").click()
+        popup.locator("#minRelevanceScore").fill("0")
+        popup.locator("#detailMode").select_option("off")
+        popup.get_by_role("tab", name="找岗位").click()
+        with browser.expect_page() as new_runner:
+            popup.locator("#start").click()
+        remote_run = new_runner.value
+        expect(remote_run).to_have_title(re.compile(r"^(部分)?完成"), timeout=45000)
+        report = remote_run.evaluate("async () => (await chrome.storage.local.get('lastRun')).lastRun.report")
+        decisions = {j["title"]: (j["remoteStatus"], j["keep"]) for j in report["candidates"]}
+        assert decisions == {
+            "全栈开发工程师（可远程办公）": ("confirmed", True),
+            "前端开发工程师（远程面试）": ("unknown", False),
+            "Java 全栈开发（须到岗，混合办公）": ("rejected", False),
+        }, decisions
+        assert report["jobs"][0]["area"] == "合肥·蜀山区"
+        print("Chromium: default budget, oversized rejection, and real popup-to-runner remote evidence flow passed with offline pages.")
         browser.close()
 
 

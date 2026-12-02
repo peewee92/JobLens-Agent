@@ -1,33 +1,22 @@
-const VERSION = BossJobFilterLib.VERSION;
+const { VERSION, DETAIL_PAGE_LIMIT, uniqueSearchKeywords, searchBudget } = BossJobFilterLib;
 const MAX_SELECTED_CITIES = 20;
-const AI_PRODUCT_KEYWORDS = [
-  'AI 产品经理', '人工智能产品经理', 'AI 应用产品经理',
-  'AI Agent 产品经理', '智能体产品经理', '大模型产品经理', 'AI 平台产品经理', 'AIGC 产品经理',
-  'AI 策略产品经理', 'AI 数据产品经理', 'AI 产品专家', '智能客服产品经理', 'AI 硬件产品经理', 'AI 座舱产品经理'
-];
-const DEFAULT_KEYWORDS = [
-  'AI 应用开发工程师',
-  'AI 应用开发',
-  'AI Agent 工程师',
-  '智能体开发工程师',
-  '大模型应用开发工程师',
-  'LLM 应用开发',
-  'AI 产品工程师',
-  'AI Product Engineer',
-  'FDE',
-  '前线部署工程师',
-  'AI 前线部署工程师',
-  'AI 交付工程师',
-  'AI 实施工程师',
-  'AI 解决方案工程师',
-  '大模型 解决方案工程师',
-  'Agent 开发',
-  '多智能体',
-  'RAG 开发工程师',
-  'AI 研发工程师',
-  ...AI_PRODUCT_KEYWORDS
-];
-const EXPLORATION_KEYWORDS = ['AI 应用工程师', '大模型工程师', 'AI Agent 开发', 'AI 技术方案工程师'];
+const DEFAULT_KEYWORD_PRESET = 'aiEngineering';
+const KEYWORD_PRESETS = {
+  aiEngineering: [
+    'AI 应用开发', 'AI 应用工程师', 'AI Agent 工程师', '智能体开发工程师',
+    '大模型应用开发工程师', 'LLM 应用开发', 'RAG 开发工程师', 'AI 全栈开发', 'AI 前端开发工程师'
+  ],
+  aiProductDelivery: [
+    'AI 产品经理', '智能体产品经理', '大模型产品经理', 'AI 产品工程师',
+    'FDE', '前线部署工程师', 'AI 交付工程师', 'AI 实施工程师', 'AI 解决方案工程师'
+  ],
+  general: [
+    'Java 全栈开发', 'Java Vue', 'Python 全栈开发', '全栈开发工程师',
+    '前端开发工程师', 'Vue 前端', 'React 前端', '产品经理', 'B 端产品经理'
+  ]
+};
+const DEFAULT_DETAIL_LIMIT = 8;
+const POPUP_PANELS = ['Search', 'Settings', 'Quick', 'Results'];
 
 const CITY_DATA = globalThis.BossCityData;
 const el = id => document.getElementById(id);
@@ -35,6 +24,41 @@ const selectedCities = new Map();
 let activeProvince = '湖北';
 let recentCityCodes = [];
 let lastJobLensImportId = null;
+
+function selectPopupPanel(active) {
+  if (active !== 'Search' && !el('cityPicker').hidden) showCityPicker(false);
+  for (const name of POPUP_PANELS) {
+    const selected = name === active;
+    const tab = el(`tab${name}`);
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    el(`panel${name}`).hidden = !selected;
+  }
+  el(`tab${active}`).focus();
+}
+
+for (const [index, name] of POPUP_PANELS.entries()) {
+  const tab = el(`tab${name}`);
+  tab.addEventListener('click', () => selectPopupPanel(name));
+  tab.addEventListener('keydown', event => {
+    const last = POPUP_PANELS.length - 1;
+    const next = { ArrowLeft: index === 0 ? last : index - 1, ArrowRight: index === last ? 0 : index + 1, Home: 0, End: last }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    selectPopupPanel(POPUP_PANELS[next]);
+  });
+}
+el('openSettings').addEventListener('click', () => selectPopupPanel('Settings'));
+
+function showCityPicker(open, restoreFocus = false) {
+  const trigger = el('openCityPicker');
+  trigger.setAttribute('aria-expanded', String(open));
+  el('searchFields').hidden = open;
+  el('searchActions').hidden = open;
+  el('cityPicker').hidden = !open;
+  if (open) el('citySearch').focus();
+  else if (restoreFocus) trigger.focus();
+}
 
 function renderJobLensImportLink(importId) {
   lastJobLensImportId = typeof importId === 'string' && importId ? importId : null;
@@ -62,7 +86,7 @@ function toggleCity(cityRaw) {
   if (selectedCities.has(city.code)) {
     selectedCities.delete(city.code);
   } else if (selectedCities.size >= MAX_SELECTED_CITIES) {
-    el('status').textContent = `最多同时选择 ${MAX_SELECTED_CITIES} 个城市。`;
+    el('selectedCount').textContent = `最多同时选择 ${MAX_SELECTED_CITIES} 个城市。`;
     return;
   } else {
     selectedCities.set(city.code, city);
@@ -77,8 +101,15 @@ function cityButton(city, extraClass = '') {
   button.textContent = city.name;
   button.title = `${city.province} · BOSS 城市编码 ${city.code}`;
   button.dataset.code = city.code;
-  if (selectedCities.has(city.code)) button.classList.add('selected');
-  button.addEventListener('click', () => toggleCity(city));
+  const selected = selectedCities.has(city.code);
+  if (selected) button.classList.add('selected');
+  button.setAttribute('aria-pressed', String(selected));
+  button.addEventListener('click', () => {
+    const group = button.parentElement;
+    const focused = document.activeElement === button;
+    toggleCity(city);
+    if (focused) group.querySelector(`[data-code="${city.code}"]`)?.focus();
+  });
   return button;
 }
 
@@ -103,7 +134,11 @@ function renderSelectedCities() {
       remove.className = 'chip-remove';
       remove.textContent = '×';
       remove.title = `移除${city.name}`;
-      remove.addEventListener('click', () => toggleCity(city));
+      remove.addEventListener('click', () => {
+        const focused = document.activeElement === remove;
+        toggleCity(city);
+        if (focused) el('openCityPicker').focus();
+      });
       chip.append(name);
       if (province.textContent) chip.append(province);
       chip.append(remove);
@@ -139,12 +174,16 @@ function renderProvinceList() {
     button.type = 'button';
     button.className = 'province-button';
     button.textContent = province.name;
-    if (province.name === activeProvince) button.classList.add('active');
+    const selected = province.name === activeProvince;
+    if (selected) button.classList.add('active');
+    button.setAttribute('aria-pressed', String(selected));
     button.addEventListener('click', () => {
+      const focused = document.activeElement === button;
       activeProvince = province.name;
       el('citySearch').value = '';
       renderProvinceList();
       renderCityList();
+      if (focused) container.querySelector('.active')?.focus();
     });
     container.appendChild(button);
   }
@@ -185,15 +224,20 @@ function renderCityList() {
   for (const city of cities) container.appendChild(cityButton(city));
 }
 
+function currentSearchBudget() {
+  return searchBudget(uniqueSearchKeywords(el('keywords').value).length,
+    selectedCities.size + Number(el('remote').checked), Number(el('pagesPerQuery').value || 1),
+    el('detailMode').value === 'off' ? 0 : Number(el('detailLimit').value || 0));
+}
+
 function updateTaskEstimate() {
-  const keywordCount = el('keywords').value.split('\n').map(value => value.trim()).filter(Boolean).length;
-  const scopeCount = selectedCities.size + (el('remote').checked ? 1 : 0);
-  const pages = Math.max(1, Number(el('pagesPerQuery').value || 1));
-  const taskCount = keywordCount * scopeCount;
-  const maxPages = taskCount * pages;
+  const keywordCount = uniqueSearchKeywords(el('keywords').value).length;
+  const scopeCount = selectedCities.size + Number(el('remote').checked);
+  const { searchPages, detailPages, error } = currentSearchBudget();
   const estimate = el('taskEstimate');
-  estimate.textContent = `预计：${keywordCount} 个搜索词 × ${scopeCount} 个范围 = ${taskCount} 组搜索，最多 ${maxPages} 页。`;
-  estimate.classList.toggle('warning', maxPages > 200);
+  estimate.textContent = `预计：${keywordCount} 个不同搜索词 × ${scopeCount} 个范围，最多 ${searchPages} 个搜索页 + ${detailPages} 个详情页。${error}`;
+  estimate.classList.toggle('warning', Boolean(error));
+  el('status').textContent = '';
   updateSearchGuidance();
 }
 
@@ -204,7 +248,7 @@ function updateSearchGuidance() {
   if (cityNames.length) coverage.push(`${cityNames.join('、')}的线下/本地岗位`);
   if (remoteEnabled) coverage.push('全国远程岗位（用「关键词 + 远程」搜）');
   const coverageSuffix = remoteEnabled
-    ? '不会包含未选择城市的线下岗位；BOSS 没有“只看远程”的链接参数，所以远程是按搜索词补的，命中率低于城市搜索。'
+    ? '命中全国搜索不等于远程；没有办公证据或需要到岗的外地岗位不会进入远程结果。'
     : '不会包含未选择城市的岗位。';
   el('coverageSummary').textContent = `${coverage.length ? `本次会搜索：${coverage.join(' + ')}。` : '当前没有可执行的搜索范围。'}${coverageSuffix}`;
 
@@ -214,6 +258,9 @@ function updateSearchGuidance() {
   const relevance = Math.max(0, Number(el('minRelevanceScore').value || 0));
   const recruiterActivityMaxDays = Math.max(0, Number(el('recruiterActivityMaxDays').value || 0));
   const detailLimit = Math.max(0, Number(el('detailLimit').value || 0));
+  const salaryMetric = { minGte: '按最低值', midGte: '按中间值', maxGte: '按最高值' }[el('salaryMode').value] || '按最低值';
+  const activity = recruiterActivityMaxDays ? `近 ${recruiterActivityMaxDays} 天` : '不限';
+  el('filterSummary').textContent = `薪资门槛 ${salary}K（${salaryMetric}） · 每词 ${pages} 页 · 匹配分 ≥ ${relevance} · 招聘者活跃：${activity}`;
 
   if (cityNames.length === 0 && remoteEnabled) {
     hints.push('没有选择线下城市，现在只会留下全国远程岗位。');
@@ -221,7 +268,7 @@ function updateSearchGuidance() {
     hints.push(`线下岗位目前只搜 ${cityNames[0]}；如果也接受其他城市，需要手动添加城市。`);
   }
   if (pages <= 1) {
-    hints.push('每个关键词只搜 1 页，覆盖会明显偏少；一般建议 2–3 页。');
+    hints.push('每个关键词只搜 1 页，覆盖会明显偏少；一般先试更贴近的关键词，再酌情加页。');
   }
   if (el('salaryMode').value === 'minGte') {
     hints.push(`当前按最低薪资严格过滤（门槛 ${salary}K）；例如门槛 13K 时，12–20K 也会被排除。`);
@@ -245,7 +292,7 @@ function updateSearchGuidance() {
   if (remoteEnabled && el('remotePolicy').value === 'cardOrDetail' && el('detailMode').value === 'off') {
     hints.push('你关闭了详情补采，卡片没写清远程的岗位无法继续确认。');
   }
-  if (remoteEnabled && el('remotePolicy').value !== 'loose') {
+  if (remoteEnabled) {
     hints.push('全国远程会额外用「关键词 + 远程」搜一遍（BOSS 没有“只看远程”的链接参数），再按卡片/详情证据确认；结果通常明显少于城市搜索，不需要时关掉可省约一半采集时间。');
   }
   if (remoteEnabled && el('remotePolicy').value === 'cardOrDetail' && detailLimit < 20) {
@@ -298,12 +345,6 @@ function migratedCities(config) {
   return [CITY_DATA.defaultCity];
 }
 
-function missingAiProductKeywords(keywords) {
-  const key = value => String(value ?? '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
-  const existing = new Set(keywords.map(key));
-  return AI_PRODUCT_KEYWORDS.filter(word => !existing.has(key(word)));
-}
-
 async function loadState() {
   const { lastConfig, lastRun, recentCityCodes: storedRecent, lastJobLensImportId: storedImportId } = await chrome.storage.local.get([
     'lastConfig', 'lastRun', 'recentCityCodes', 'lastJobLensImportId'
@@ -311,22 +352,22 @@ async function loadState() {
   const config = lastConfig || {};
   recentCityCodes = Array.isArray(storedRecent) ? storedRecent.filter(code => CITY_DATA.byCode[code]) : [];
   const savedKeywords = Array.isArray(config.keywords) ? config.keywords : null;
-  const additions = savedKeywords && config.aiProductKeywordsApplied !== true
-    ? missingAiProductKeywords(savedKeywords) : [];
-  el('keywords').value = [...(savedKeywords || DEFAULT_KEYWORDS), ...additions].join('\n');
-  if (additions.length) {
-    el('keywordAppendStatus').textContent = `已补齐 ${additions.length} 个 AI 产品搜索词，可编辑；开始搜索时才保存。`;
+  const preset = Object.hasOwn(KEYWORD_PRESETS, config.keywordPreset) ? config.keywordPreset : DEFAULT_KEYWORD_PRESET;
+  el('keywordPreset').value = preset;
+  el('keywords').value = (savedKeywords || KEYWORD_PRESETS[preset]).join('\n');
+  if (savedKeywords && config.version !== VERSION) {
+    el('keywordAppendStatus').textContent = '已保留旧词和设置；选择方向后可点「填入本组」替换，不会自动追加。';
   }
-  el('appendExplorationKeywords').disabled = false;
+  el('detailLimit').max = String(DETAIL_PAGE_LIMIT);
   setSelectedCities(migratedCities(config));
-  el('remote').checked = config.scopes?.remote ?? true;
+  el('remote').checked = config.scopes?.remote ?? false;
   el('minSalaryK').value = config.minSalaryK ?? 14;
   el('salaryMode').value = config.salaryMode || 'minGte';
-  el('pagesPerQuery').value = config.pagesPerQuery ?? 2;
-  el('remotePolicy').value = config.remotePolicy || 'cardOrDetail';
+  el('pagesPerQuery').value = config.pagesPerQuery ?? 1;
+  el('remotePolicy').value = config.remotePolicy === 'cardOnly' ? 'cardOnly' : 'cardOrDetail';
   const currentDetailModes = config.version === '1.5.0' || /^1\.6\.\d+$/.test(config.version || '');
   el('detailMode').value = (config.version === VERSION || currentDetailModes) ? (config.detailMode || 'matched') : 'matched';
-  el('detailLimit').value = config.detailLimit ?? 40;
+  el('detailLimit').value = config.detailLimit ?? DEFAULT_DETAIL_LIMIT;
   el('minRelevanceScore').value = config.minRelevanceScore ?? 20;
   el('recruiterActivityMaxDays').value = String(config.recruiterActivityMaxDays ?? 30);
   el('smartStop').value = String(config.smartStop ?? true);
@@ -339,18 +380,22 @@ async function loadState() {
 
   if (lastRun?.jobs) {
     const counts = lastRun.diagnostics?.counts;
-    el('status').textContent = counts
+    el('resultSummary').textContent = counts
       ? `上次：原始 ${counts.rawCards}，薪资解析 ${counts.salaryParsed}，字体解码 ${counts.salaryDecodedFromPua}，最终 ${counts.finalAfterCrossScopeDedupe}。`
       : `上次完成：${lastRun.jobs.length} 条。`;
   }
 }
 
-el('openCityPicker').addEventListener('click', () => {
-  el('cityPicker').hidden = false;
-  el('citySearch').focus();
+el('openCityPicker').addEventListener('click', () => showCityPicker(true));
+for (const id of ['closeCityPicker', 'confirmCities']) {
+  el(id).addEventListener('click', () => showCityPicker(false, true));
+}
+el('cityPicker').addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    showCityPicker(false, true);
+  }
 });
-el('closeCityPicker').addEventListener('click', () => { el('cityPicker').hidden = true; });
-el('confirmCities').addEventListener('click', () => { el('cityPicker').hidden = true; });
 el('resetCities').addEventListener('click', () => {
   activeProvince = '湖北';
   el('citySearch').value = '';
@@ -366,18 +411,14 @@ el('keywords').addEventListener('input', () => {
   el('keywordAppendStatus').textContent = '';
   updateTaskEstimate();
 });
-el('appendExplorationKeywords').addEventListener('click', () => {
-  const field = el('keywords');
-  const key = value => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
-  const existing = new Set(field.value.split('\n').map(key));
-  const additions = EXPLORATION_KEYWORDS.filter(word => !existing.has(key(word)));
-  if (additions.length) {
-    const separator = field.value && !field.value.endsWith('\n') ? '\n' : '';
-    field.value += separator + additions.join('\n');
-    updateTaskEstimate();
-  }
-  el('keywordAppendStatus').textContent = additions.length
-    ? `已追加 ${additions.length} 个词，开始搜索时才保存。` : '探索词已全部在列表中。';
+el('useKeywordTemplate').addEventListener('click', () => {
+  const preset = el('keywordPreset').value;
+  const keywords = KEYWORD_PRESETS[preset] ?? KEYWORD_PRESETS[DEFAULT_KEYWORD_PRESET];
+  el('keywords').value = keywords.join('\n');
+  el('pagesPerQuery').value = 1;
+  el('detailLimit').value = DEFAULT_DETAIL_LIMIT;
+  el('keywordAppendStatus').textContent = `已替换为本组 ${keywords.length} 个词、每词一页、最多 ${DEFAULT_DETAIL_LIMIT} 个详情；范围不变，开始搜索时才保存。`;
+  updateTaskEstimate();
 });
 el('pagesPerQuery').addEventListener('input', updateTaskEstimate);
 el('remote').addEventListener('change', updateTaskEstimate);
@@ -385,19 +426,18 @@ for (const id of [
   'minSalaryK', 'salaryMode', 'minRelevanceScore', 'recruiterActivityMaxDays', 'remotePolicy', 'detailMode',
   'detailLimit', 'smartStop', 'excludePartTime', 'excludeIntern', 'excludeAssistant'
 ]) {
-  el(id).addEventListener(['minSalaryK', 'minRelevanceScore', 'detailLimit'].includes(id) ? 'input' : 'change', updateSearchGuidance);
+  el(id).addEventListener(['minSalaryK', 'minRelevanceScore', 'detailLimit'].includes(id) ? 'input' : 'change', updateTaskEstimate);
 }
 
 el('start').addEventListener('click', async () => {
-  const keywords = el('keywords').value.split('\n').map(value => value.trim()).filter(Boolean);
-  if (!keywords.length) {
-    el('status').textContent = '至少填写一个搜索词。';
+  const keywords = uniqueSearchKeywords(el('keywords').value);
+  const budget = currentSearchBudget();
+  if (budget.error) {
+    el('status').textContent = budget.error;
     return;
   }
-  if (!selectedCities.size && !el('remote').checked) {
-    el('status').textContent = '至少选择一个工作城市，或开启“全国远程”。';
-    return;
-  }
+  if (el('start').disabled) return;
+  el('start').disabled = true;
 
   const cities = [...selectedCities.values()];
   const selectedCodes = cities.map(city => city.code);
@@ -405,16 +445,17 @@ el('start').addEventListener('click', async () => {
   const config = {
     version: VERSION,
     keywords,
+    keywordPreset: el('keywordPreset').value,
     selectedCities: cities,
     scopes: { cities: cities.length > 0, remote: el('remote').checked },
     cityCodes: { nationwide: CITY_DATA.nationwide.code },
     cityDataVersion: CITY_DATA.version,
     minSalaryK: Number(el('minSalaryK').value || 14),
     salaryMode: el('salaryMode').value,
-    pagesPerQuery: Number(el('pagesPerQuery').value || 2),
+    pagesPerQuery: Number(el('pagesPerQuery').value || 1),
     remotePolicy: el('remotePolicy').value,
     detailMode: el('detailMode').value,
-    detailLimit: Number(el('detailLimit').value || 0),
+    detailLimit: budget.detailPages,
     minRelevanceScore: Number(el('minRelevanceScore').value || 0),
     recruiterActivityMaxDays: Number(el('recruiterActivityMaxDays').value || 0),
     smartStop: el('smartStop').value === 'true',
@@ -425,24 +466,25 @@ el('start').addEventListener('click', async () => {
     delayMaxMs: 6500
   };
 
-  await chrome.storage.local.set({
-    pendingConfig: config,
-    lastConfig: { ...config, aiProductKeywordsApplied: true },
-    recentCityCodes
-  });
-  await chrome.tabs.create({ url: chrome.runtime.getURL('runner.html'), active: true });
-  window.close();
+  try {
+    await chrome.storage.local.set({ pendingConfig: config, lastConfig: config, recentCityCodes });
+    await chrome.tabs.create({ url: chrome.runtime.getURL('runner.html'), active: true });
+    window.close();
+  } catch (error) {
+    el('start').disabled = false;
+    el('status').textContent = '未能启动采集，请关闭弹窗后重新检查配置。';
+  }
 });
 
 el('downloadCsv').addEventListener('click', async () => {
   const { lastRun } = await chrome.storage.local.get('lastRun');
-  if (!lastRun?.csv) return void (el('status').textContent = '还没有可下载的结果。');
+  if (!lastRun?.csv) return void (el('resultStatus').textContent = '还没有可下载的结果。');
   await downloadData(lastRun.csvFilename || 'boss-job-filter.csv', 'text/csv', lastRun.csv);
 });
 
 el('downloadJson').addEventListener('click', async () => {
   const { lastRun } = await chrome.storage.local.get('lastRun');
-  if (!lastRun?.json) return void (el('status').textContent = '还没有完整报告。');
+  if (!lastRun?.json) return void (el('resultStatus').textContent = '还没有完整报告。');
   await downloadData(lastRun.jsonFilename || 'boss-job-filter-report.json', 'application/json', lastRun.json);
 });
 
@@ -453,21 +495,21 @@ el('syncJobLens').addEventListener('click', async () => {
   try {
     report = JobLensSync.parseReport(lastRun);
   } catch (error) {
-    el('status').textContent = error?.message || '还没有可同步的完整报告。';
+    el('resultStatus').textContent = error?.message || '还没有可同步的完整报告。';
     return;
   }
 
   button.disabled = true;
-  el('status').textContent = '正在同步到本机 JobLens…';
+  el('resultStatus').textContent = '正在同步到本机 JobLens…';
   try {
     const result = await JobLensSync.syncReport(report);
     const importId = result?.importId;
     JobLensSync.buildImportDetailUrl(importId);
     await chrome.storage.local.set({ lastJobLensImportId: importId });
     renderJobLensImportLink(importId);
-    el('status').textContent = `${JobLensSync.formatSyncResult(result)} 可直接查看这次导入。`;
+    el('resultStatus').textContent = `${JobLensSync.formatSyncResult(result)} 可直接查看这次导入。`;
   } catch (error) {
-    el('status').textContent = `${error?.message || '同步失败。'} 可继续使用“完整报告”JSON 手工导入。`;
+    el('resultStatus').textContent = `${error?.message || '同步失败。'} 可继续使用“完整报告”JSON 手工导入。`;
   } finally {
     button.disabled = false;
   }
@@ -480,14 +522,14 @@ el('openJobLensImport').addEventListener('click', async () => {
 
 el('downloadDiagnostics').addEventListener('click', async () => {
   const { lastRun } = await chrome.storage.local.get('lastRun');
-  if (!lastRun?.diagnosticJson) return void (el('status').textContent = '还没有诊断文件。');
+  if (!lastRun?.diagnosticJson) return void (el('resultStatus').textContent = '还没有诊断文件。');
   await downloadData(lastRun.diagnosticFilename || 'boss-job-filter-diagnostics.json', 'application/json', lastRun.diagnosticJson);
 });
 
 el('downloadRequirementReview').addEventListener('click', async () => {
   const { lastRun } = await chrome.storage.local.get('lastRun');
   if (!lastRun?.requirementReviewJson) {
-    return void (el('status').textContent = `还没有 Requirement 验收数据，请先用 v${VERSION} 重新采集。`);
+    return void (el('resultStatus').textContent = `还没有 Requirement 验收数据，请先用 v${VERSION} 重新采集。`);
   }
   await downloadData(
     lastRun.requirementReviewFilename || 'boss-job-filter-requirement-review.json',

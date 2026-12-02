@@ -23,11 +23,11 @@
 
 ## 2. 当前 Collector Report 结构
 
-v1.6.8 沿用既有结构（后端保留旧版本兼容）：
+v1.6.10 沿用既有结构（后端保留旧版本兼容）：
 
 ```json
 {
-  "version": "1.6.8",
+  "version": "1.6.10",
   "generatedAt": "...",
   "config": {},
   "statistics": {},
@@ -142,7 +142,7 @@ remoteStatus: confirmed | rejected | unknown
 remoteConfidence: high | medium | low
 ```
 
-Backend 保留这两个语义；普通“远程岗位”筛选指 `remoteStatus=confirmed`，不能把 `unknown` 当作 `rejected`。v1.4.6 延续 v1.4.5 的远程规则：只使用标题、卡片字段、地点标签和已裁剪 JD 判断远程状态，不读取包含推荐职位和页脚的整页 `detailText`；`远程支持 / 远程监测 / 远程控制 / 远程运维` 等业务语义不等同于远程办公。否定短语仍先剥离，`全国远程 / 全远程 / 可远程 / 居家办公` 等明确办公方式继续作为证据。diagnostics 中 `remoteConfirmed` 使用最终岗位口径，`candidateRemoteConfirmed` 使用全部候选口径。
+Backend 保留远程状态与置信度；普通“远程岗位”筛选指 `remoteStatus=confirmed`。自 v1.6.9 起，`scopeType`／`scopeTypes` 仅记录搜索范围；`area` 保存采到的地点，不用全国搜索或标题补成“远程”。`confirmed` 表示找到明确办公证据，`rejected` 表示明确不支持异地远程或有到岗／混合办公要求，`unknown` 表示证据缺失、有待核实或仅命中面试、技术服务等非办公语义。只从标题、明确标签、地点字段和可信岗位描述判定，不用整卡 `rawText` 或整页 `detailText`。`remoteEvidence` 留存判定来源字段。旧版报告仍兼容，旧的远程标记不因此自动重判。diagnostics 中 `remoteConfirmed` 使用最终岗位口径，`candidateRemoteConfirmed` 使用全部候选口径。
 
 ---
 
@@ -216,7 +216,7 @@ API Token
 
 ## 7. 向后兼容
 
-Agent Importer 当前显式支持 `1.3.1`、`1.4.0`–`1.4.9`、`1.5.0` 和 `1.6.0`–`1.6.8`，未来仍不应把业务代码强耦合到单一版本。
+Agent Importer 当前显式支持 `1.3.1`、`1.4.0`–`1.4.9`、`1.5.0` 和 `1.6.0`–`1.6.10`，未来仍不应把业务代码强耦合到单一版本。
 
 建议：
 

@@ -330,7 +330,7 @@ function searchHarness(readPage, config = {}, navigationIssue = '') {
   const listeners = new Set();
   const downloads = [];
   const saved = [];
-  const pendingConfig = {
+  let pendingConfig = {
     scopes: { wuhan: true }, keywords: ['first', 'second'], pagesPerQuery: 3,
     detailMode: 'off', smartStop: true, ...config
   };
@@ -359,7 +359,8 @@ function searchHarness(readPage, config = {}, navigationIssue = '') {
     async sendMessage(_id, { type, meta }) { return readPage(meta, type); }
   }, storage: { local: {
     async get() { return { pendingConfig }; },
-    async set(data) { saved.push(data); }
+    async set(data) { saved.push(data); },
+    async remove(key) { assert.equal(key, "pendingConfig"); pendingConfig = undefined; }
   } }, downloads: {
     async download({ filename, url }) {
       const data = await (await fetch(url)).text();
@@ -475,9 +476,9 @@ test('isolated unread search shell does not stop other searches or the configure
   assert.match(harness.document.title, /部分完成/);
 });
 
-test('114-page empty-shell batch stops after three reads and exports diagnostics only', async () => {
+test('in-budget empty-shell batch stops after three reads and exports diagnostics only', async () => {
   const harness = searchHarness(() => unreadShell, {
-    scopes: { wuhan: true, remote: true }, keywords: Array.from({ length: 19 }, (_, i) => `keyword ${i}`),
+    scopes: { wuhan: true, remote: true }, keywords: Array.from({ length: 5 }, (_, i) => `keyword ${i}`),
     smartStop: false
   });
   await harness.run();
@@ -487,7 +488,7 @@ test('114-page empty-shell batch stops after three reads and exports diagnostics
   assert.ok(harness.downloads[0].filename.startsWith(`boss-job-filter-diagnostics-v${version}-`));
   const diagnostic = JSON.parse(harness.downloads[0].data);
   assert.equal(diagnostic.version, version);
-  assert.equal(diagnostic.searchPageLimit, 114);
+  assert.equal(diagnostic.searchPageLimit, 30);
   assert.equal(diagnostic.searchStopReason, 'consecutive_unread_pages');
   assert.equal(diagnostic.counts.rawCards, 0);
   assert.equal(diagnostic.pageStats.length, 3);
@@ -547,13 +548,7 @@ function detailHarness(readDetail, unverified = []) {
     __BOSS_JOB_FILTER_TEST__: true,
     setTimeout(callback, ms) {
       const timer = { cancelled: false };
-      // Complete navigations synchronously; the 120th virtual 5-second tick
-      // fires the independent deadline while the verification read is pending.
-      if (ms === 600_000) deadline = () => { if (!timer.cancelled) callback(); };
-      else if (ms !== 70_000) queueMicrotask(() => {
-        if (!timer.cancelled) callback();
-        if (ms === 5_000 && ++polls === 120) deadline?.();
-      });
+      if (ms !== 70_000) queueMicrotask(() => { if (!timer.cancelled) callback(); });
       return timer;
     },
     clearTimeout(timer) { if (timer) timer.cancelled = true; },
@@ -562,8 +557,6 @@ function detailHarness(readDetail, unverified = []) {
   const log = { textContent: '' };
   const listeners = new Set();
   const navigated = [];
-  let deadline;
-  let polls = 0;
   local.chrome = { tabs: {
     onUpdated: {
       addListener: listener => listeners.add(listener),
@@ -574,7 +567,7 @@ function detailHarness(readDetail, unverified = []) {
       navigated.push(url);
       for (const listener of listeners) listener(id, { status: 'complete' });
     },
-    async sendMessage(_id, { meta }) { return readDetail(meta, polls); }
+    async sendMessage(_id, { meta }) { return readDetail(meta); }
   } };
   for (const file of ['lib.js', 'runner.js']) {
     vm.runInContext(fs.readFileSync(require.resolve('../' + file), 'utf8'), local, { filename: file });
@@ -594,34 +587,44 @@ function detailHarness(readDetail, unverified = []) {
   };
 }
 
-test('human verification timeout preserves the first detail and does not open the next one', async () => {
-  const harness = detailHarness((meta, polls) => {
-    if (meta.url !== url('b')) return { description: '示例正文', collectedAt: '2026-01-01' };
-    if (polls === 1) return { blocked: false, error: 'not loaded after login' };
-    if (polls === 120) return new Promise(() => {}); // An unresponsive tab cannot defeat the deadline.
-    return { blocked: true };
-  });
+test('verification stops opening details immediately, preserving completed and unattempted outcomes', async () => {
+  const harness = detailHarness(meta => meta.url === url('b')
+    ? { blocked: true } : { description: '示例正文', collectedAt: '2026-01-01' });
   const { output, totals } = await harness.collect();
   assert.deepEqual(harness.navigated, [url('a'), url('b')]);
   assert.equal(output[0].detailSucceeded, true);
-  assert.equal(output[0].recruiterActive, '今日活跃');
   assert.equal(output[1].detailSucceeded, false);
   assert.equal(Boolean(output[2].detailAttempted), false);
   assert.equal(totals.detailTargetsUnattempted, 1);
-  assert.equal(totals.detailStopReason, 'verification_timeout');
+  assert.equal(totals.detailStopReason, 'site_verification_required');
 });
 
-test('a verification actually cleared by the user and an ordinary read failure do not stop the detail queue', async () => {
-  const harness = detailHarness((meta, polls) => {
-    if (meta.url === url('a') && !polls) return { blocked: true };
-    if (meta.url === url('b')) return { error: 'ordinary read failure' };
-    return { description: '示例正文', collectedAt: '2026-01-01' };
-  });
+test('an ordinary detail read failure does not stop the queue', async () => {
+  const harness = detailHarness(meta => meta.url === url('b')
+    ? { error: 'ordinary read failure' } : { description: '示例正文', collectedAt: '2026-01-01' });
   const { output, totals } = await harness.collect();
   assert.deepEqual(harness.navigated, [url('a'), url('b'), url('c')]);
   assert.deepEqual(Array.from(output, job => job.detailSucceeded), [true, false, true]);
   assert.equal(totals.detailTargetsUnattempted, 0);
   assert.equal(totals.detailStopReason, null);
+});
+
+test('budget is checked before navigation and runner cannot reload a stale pending batch', async () => {
+  const harness = searchHarness(() => assert.fail('must not read the site'), { pagesPerQuery: 10,
+    keywords: ['a', 'b', 'c', 'd'] });
+  await assert.rejects(harness.run(), /单轮最多搜索 32 页/);
+  assert.deepEqual(harness.requested, []);
+  await assert.rejects(harness.run(), /没有读取到配置/);
+});
+
+test('blocked first search stops the whole batch and does not overwrite last run', async () => {
+  const harness = searchHarness(() => ({blocked: true}), { detailMode: 'matched' });
+  await harness.run();
+  assert.deepEqual(harness.requested, [['first', 1]]);
+  assert.deepEqual(harness.saved, []);
+  assert.equal(harness.downloads.length, 1);
+  assert.match(harness.downloads[0].filename, /diagnostics/);
+  assert.match(harness.elements.get('log').textContent, /不会自动继续搜索或补采/);
 });
 
 test('detail enrichment carries observed folding into the normalized report', async () => {

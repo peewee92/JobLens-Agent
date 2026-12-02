@@ -17,6 +17,14 @@
     && job.descriptionQuality === 'full_jd' && job.description
     && currentBossJobUrl(job.url) === job.url);
 
+  function comparableJob(job) {
+    // Chrome storage can return the same JSON object with its properties reordered.
+    return JSON.stringify(job, (_, value) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+      return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+    });
+  }
+
   function asReport({ job, generatedAt }) {
     return { version: VERSION, generatedAt, config: {}, statistics: {}, jobs: [job], candidates: [] };
   }
@@ -104,7 +112,7 @@
     if (tab?.id !== draft.tabId || currentBossJobUrl(tab.url) !== expectedUrl) return status(messages.changed);
     const result = await readCurrent(tab, expectedUrl);
     if (result?.status !== 'preview') return status(messages[result?.status] || messages.unready);
-    if (JSON.stringify(result.job) !== JSON.stringify(draft.job)) {
+    if (comparableJob(result.job) !== comparableJob(draft.job)) {
       return status('页面内容已变化。请重新采集并核对后再同步。');
     }
     status('正在同步这条岗位到所选本机环境…');

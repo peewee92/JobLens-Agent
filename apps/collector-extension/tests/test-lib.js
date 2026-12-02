@@ -191,6 +191,31 @@ const remote = lib.detectRemote({ title: 'AI Agent 工程师（全远程）' });
 assert.strictEqual(remote.matched, true);
 assert.strictEqual(remote.confidence, 'high');
 
+for (const input of [
+  { title: '前端开发工程师（远程面试+双休）', area: '宁德·蕉城区' },
+  { title: '远程部署工程师', area: '上海·闵行区' },
+  { tags: '远程技术服务 / 线上沟通', description: '岗位负责远程办公软件开发。' },
+  { title: '全栈开发', rawText: '更多岗位 全国远程', scope: '全国远程' },
+  { title: 'AI 产品经理', area: '全国' },
+  { description: '如有疑问可远程面试，再沟通工作安排。' }
+]) assert.strictEqual(lib.detectRemote(input).status, 'unknown', JSON.stringify(input));
+
+assert.strictEqual(lib.detectRemote({
+  title: '高级前端工程师（AI Agent·React/TS·远程）', area: '南京·江宁区'
+}).status, 'confirmed');
+assert.strictEqual(lib.detectRemote({
+  title: 'AI 产品工程师（可远程）', description: '本岗位必须在上海坐班，不接受异地办公。'
+}).status, 'rejected');
+assert.strictEqual(lib.detectRemote({
+  title: '全栈开发（全远程）', description: '现阶段须在深圳现场办公。'
+}).status, 'rejected');
+assert.strictEqual(lib.detectRemote({
+  title: '全栈工程师（可远程）', description: '需要到公司参加面试；录用后无需每周坐班。'
+}).status, 'confirmed');
+assert.strictEqual(lib.detectRemote({
+  title: 'AI 工程师（远程办公待确认）'
+}).status, 'unknown');
+
 const onsite = lib.detectRemote({ description: '该岗位不支持远程，必须到岗坐班' });
 assert.strictEqual(onsite.matched, false);
 assert.strictEqual(onsite.status, 'rejected');
@@ -225,9 +250,9 @@ assert.strictEqual(notFullyRemote.matched, false);
 assert.strictEqual(notFullyRemote.status, 'rejected');
 
 const partialRemote = lib.detectRemote({ description: '不接受全远程，可远程办公两天，其余时间到岗' });
-assert.strictEqual(partialRemote.matched, true);
-assert.strictEqual(partialRemote.status, 'confirmed');
-assert.strictEqual(partialRemote.confidence, 'medium');
+assert.strictEqual(partialRemote.matched, false);
+assert.strictEqual(partialRemote.status, 'rejected');
+assert.strictEqual(partialRemote.confidence, 'high');
 assert.strictEqual(partialRemote.negative, true);
 
 const nationwideRemote = lib.detectRemote({ description: 'AI Agent 大模型应用工程师（全国远程）' });
@@ -258,6 +283,17 @@ const exactDesignSearch = lib.scoreRelevance({
   searchKeyword: '视觉设计'
 });
 assert.ok(exactDesignSearch.score >= 60, 'exact search keyword in title should be highly relevant');
+for (const item of [
+  { searchKeyword: 'Java 全栈开发', title: '全栈开发工程师（Vue + Java）' },
+  { searchKeyword: 'Java Vue', title: '高级 Java 工程师', description: '负责 Vue3 前端页面' },
+  { searchKeyword: '全栈开发工程师', title: '全栈工程师（前后端）' },
+  { searchKeyword: 'Python 全栈开发', title: 'Python 开发工程师', description: '负责 React 前端界面开发' },
+  { searchKeyword: '前端开发工程师', title: 'Web 前端开发（React）' },
+  { searchKeyword: 'FDE', title: '前线部署工程师' }
+]) assert.ok(lib.scoreRelevance(item).score >= 55, JSON.stringify(item));
+assert.strictEqual(lib.scoreRelevance({
+  searchKeyword: 'Java 全栈开发', title: 'Java 后端开发工程师', description: '负责后端数据库开发。'
+}).score, 0);
 
 const separatedDesignSearch = lib.scoreRelevance({
   title: '餐饮空间设计师',

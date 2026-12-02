@@ -3,196 +3,236 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>岗位筛选 v1.6.8</title>
+  <title>岗位筛选 v1.6.10</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <main>
+  <main class="popup">
     <header class="app-header">
-      <div>
-        <h1>岗位筛选 <small>v1.6.8</small></h1>
-        <p>适用于 BOSS 直聘的通用岗位搜索与筛选工具。</p>
-      </div>
+      <h1>岗位筛选 <small>v1.6.10</small></h1>
     </header>
+    <div class="popup-tabs" role="tablist" aria-label="插件功能">
+      <button id="tabSearch" type="button" role="tab" aria-controls="panelSearch" aria-selected="true">找岗位</button>
+      <button id="tabSettings" type="button" role="tab" aria-controls="panelSettings" aria-selected="false" tabindex="-1">筛选设置</button>
+      <button id="tabQuick" type="button" role="tab" aria-controls="panelQuick" aria-selected="false" tabindex="-1">快存</button>
+      <button id="tabResults" type="button" role="tab" aria-controls="panelResults" aria-selected="false" tabindex="-1">上次结果</button>
+    </div>
 
-    <section class="section quick-save" aria-labelledby="quickHeading">
-      <h2 id="quickHeading" class="section-title">当前岗位快存</h2>
-      <p class="field-help">在 BOSS 打开一条独立职位详情，先核对正文，再决定是否同步。</p>
-      <button id="quickCapture" type="button" class="compact-primary" disabled>采集当前岗位</button>
-      <div id="quickPreview" hidden>
-        <h3 id="quickJobTitle"></h3>
-        <p id="quickJobMeta"></p>
-        <p id="quickQuality"></p>
-        <label for="quickDescription" class="sub-label">岗位正文（只读）</label>
-        <textarea id="quickDescription" rows="5" readonly></textarea>
-        <div id="quickActions" hidden>
-          <label for="quickTarget">同步目标</label>
-          <select id="quickTarget">
-            <option value="local">本地正式工作台（8102 / 3102）</option>
-            <option value="development">本地开发环境（8000 / 3000）</option>
-          </select>
-          <button id="quickSync" type="button" class="primary-button">确认并同步到本机 JobLens</button>
-          <button id="quickDownload" type="button" class="secondary" hidden>下载这条岗位的 JSON</button>
-        </div>
-      </div>
-      <p id="quickStatus" role="status" aria-live="polite"></p>
-      <button id="quickOpenImport" type="button" class="text-button" hidden>打开最近一次成功的快存记录</button>
-    </section>
-
-    <section class="section city-section">
-      <div class="section-title-row">
-        <label class="section-title">工作城市 <span class="help-icon" tabindex="0" data-tooltip="这里决定线下/到岗岗位在哪些城市搜索。只选武汉，就只会保留武汉的线下岗位。">?</span></label>
-        <button id="openCityPicker" type="button" class="text-button">切换/添加城市</button>
-      </div>
-
-      <div id="selectedCities" class="selected-cities" aria-live="polite"></div>
-
-      <div class="hot-row">
-        <span class="sub-label">热门城市</span>
-        <div id="hotCities" class="city-buttons"></div>
-      </div>
-
-      <label class="remote-option">
-        <input id="remote" type="checkbox" checked>
-        <span><strong>同时搜索全国远程岗位</strong><small>用「关键词 + 远程」全国搜，再按卡片或详情里的远程证据确认；BOSS 不提供“只看远程”的链接参数，命中率低于城市搜索。</small></span>
-      </label>
-
-      <div id="cityPicker" class="city-picker" hidden>
-        <div class="picker-header">
-          <strong>选择城市</strong>
-          <button id="closeCityPicker" type="button" class="icon-button" aria-label="关闭">×</button>
-        </div>
-        <div class="search-wrap">
-          <input id="citySearch" type="search" placeholder="搜索城市或省份，例如：武汉、湖北、恩施">
-          <button id="clearCitySearch" type="button" class="clear-search" aria-label="清除搜索">×</button>
-        </div>
-        <div id="recentSection" class="recent-section" hidden>
-          <span class="sub-label">最近选择</span>
-          <div id="recentCities" class="city-buttons"></div>
-        </div>
-        <div class="picker-body">
-          <nav id="provinceList" class="province-list" aria-label="省份"></nav>
-          <section class="city-list-wrap">
-            <div class="city-list-head">
-              <strong id="activeProvinceName">湖北</strong>
-              <span id="cityResultCount"></span>
+    <section id="panelSearch" class="panel search-panel" role="tabpanel" aria-labelledby="tabSearch">
+      <div class="scroll-panel search-body">
+        <div id="searchFields" class="search-fields">
+          <section class="section keywords-section" aria-labelledby="keywordsHeading">
+            <h2 id="keywordsHeading" class="section-title">你想找什么岗位</h2>
+            <label for="keywordPreset" class="sub-label">关键词组</label>
+            <div class="preset-row">
+              <select id="keywordPreset">
+                <option value="aiEngineering">AI 应用与智能体</option>
+                <option value="aiProductDelivery">AI 产品与 FDE／交付</option>
+                <option value="general">传统全栈／前端与产品</option>
+              </select>
+              <button id="useKeywordTemplate" type="button" class="ghost-button">填入本组</button>
             </div>
-            <div id="cityList" class="city-grid"></div>
+            <div class="keyword-editor">
+              <label for="keywords" class="sub-label">关键词（每行一个）</label>
+              <textarea id="keywords" rows="9" aria-describedby="keywordHelp"></textarea>
+            </div>
+            <p id="keywordHelp" class="field-help">点「填入本组」替换当前词表，不会启动搜索。</p>
+            <small id="keywordAppendStatus" role="status"></small>
           </section>
+
+          <div class="search-scope">
+            <section class="section city-section" aria-labelledby="cityHeading">
+              <h2 id="cityHeading" class="section-title">工作城市</h2>
+              <div id="selectedCities" class="selected-cities" aria-live="polite"></div>
+              <button id="openCityPicker" type="button" class="text-button" aria-controls="cityPicker" aria-expanded="false">切换／添加城市</button>
+              <label class="remote-option">
+                <input id="remote" type="checkbox">
+                <span><strong>同时搜索全国远程岗位</strong><small>只收录有远程办公证据的外地岗位。</small></span>
+              </label>
+            </section>
+            <section class="section filter-summary" aria-labelledby="filterHeading">
+              <h2 id="filterHeading" class="section-title">当前筛选</h2>
+              <p id="filterSummary"></p>
+              <button id="openSettings" type="button" class="text-button">调整筛选</button>
+            </section>
+          </div>
         </div>
-        <div class="picker-footer">
-          <span id="selectedCount">已选 1/20</span>
-          <div>
-            <button id="resetCities" type="button" class="ghost-button">恢复武汉</button>
-            <button id="confirmCities" type="button" class="compact-primary">完成</button>
+
+        <div id="cityPicker" class="city-picker section" aria-labelledby="cityPickerTitle" hidden>
+          <div class="picker-header">
+            <strong id="cityPickerTitle">选择城市</strong>
+            <button id="closeCityPicker" type="button" class="icon-button" aria-label="关闭城市选择">×</button>
+          </div>
+          <div class="search-wrap">
+            <input id="citySearch" type="search" aria-label="搜索城市或省份" placeholder="搜索城市或省份，例如：武汉、湖北、恩施">
+            <button id="clearCitySearch" type="button" class="clear-search" aria-label="清除搜索">×</button>
+          </div>
+          <div class="hot-row">
+            <span class="sub-label">热门城市</span>
+            <div id="hotCities" class="city-buttons"></div>
+          </div>
+          <div id="recentSection" class="recent-section" hidden>
+            <span class="sub-label">最近选择</span>
+            <div id="recentCities" class="city-buttons"></div>
+          </div>
+          <div class="picker-body">
+            <nav id="provinceList" class="province-list" aria-label="省份"></nav>
+            <section class="city-list-wrap">
+              <div class="city-list-head">
+                <strong id="activeProvinceName">湖北</strong>
+                <span id="cityResultCount"></span>
+              </div>
+              <div id="cityList" class="city-grid"></div>
+            </section>
+          </div>
+          <div class="picker-footer">
+            <span id="selectedCount" role="status">已选 1/20</span>
+            <div>
+              <button id="resetCities" type="button" class="ghost-button">恢复武汉</button>
+              <button id="confirmCities" type="button" class="compact-primary">完成</button>
+            </div>
           </div>
         </div>
       </div>
+      <footer id="searchActions" class="search-actions">
+        <p id="taskEstimate" class="task-estimate" role="status"></p>
+        <p id="status" class="action-status" role="status"></p>
+        <button id="start" type="button" class="primary-button">开始搜索并自动导出</button>
+        <p class="login-hint">搜索前请确认当前 Chrome 已登录 BOSS 直聘。</p>
+      </footer>
     </section>
 
-    <section class="section">
-      <label for="keywords" class="section-title">你想找什么岗位 <span class="help-icon" tabindex="0" data-tooltip="每行一个关键词，插件会分别去 BOSS 搜索。关键词越贴近真实岗位名称，结果通常越准。">?</span></label>
-      <p class="field-help">每行一个关键词，例如“视觉设计”“餐饮设计”“UI设计”。关键词太少、每个关键词只搜 1 页，都会让结果明显变少。</p>
-      <textarea id="keywords" rows="9"></textarea>
-      <button id="appendExplorationKeywords" type="button" class="text-button" disabled>追加 4 个探索词</button>
-      <small id="keywordAppendStatus" role="status"></small>
-    </section>
-
-    <section class="section settings-section">
-      <div class="settings-heading">
-        <div>
-          <span class="section-title">筛选条件</span>
-          <p class="field-help">普通用户重点看这 5 项：薪资门槛、薪资判断方式、搜索页数、搜索词匹配门槛、招聘者最近活跃时间。</p>
+    <section id="panelSettings" class="panel scroll-panel" role="tabpanel" aria-labelledby="tabSettings" hidden>
+      <div class="section">
+        <div class="settings-heading">
+          <div>
+            <h2 class="section-title">筛选条件</h2>
+            <p class="field-help">只需在想调整结果时修改。设置在开始搜索时保存。</p>
+          </div>
+          <span class="settings-badge">决定结果数量</span>
         </div>
-        <span class="settings-badge">决定结果数量</span>
-      </div>
 
-      <div class="grid">
-        <label>最低月薪门槛（K/月） <span class="help-icon" tabindex="0" data-tooltip="例如填 13 代表 13K/月。无法识别薪资的岗位也会被排除。">?</span>
-          <input id="minSalaryK" type="number" min="1" value="14">
-        </label>
-        <label>怎么判断薪资达标 <span class="help-icon" tabindex="0" data-tooltip="同一个 12–20K 岗位：看最低薪资时按 12K 判断；看中间值时按 16K 判断；看最高薪资时按 20K 判断。">?</span>
-          <select id="salaryMode">
-            <option value="minGte">看最低薪资（最严格）</option>
-            <option value="midGte">看区间中间值（平衡）</option>
-            <option value="maxGte">只要最高薪资达到（最宽松）</option>
-          </select>
-        </label>
-        <label>每个关键词最多搜几页 <span class="help-icon" tabindex="0" data-tooltip="1 页速度快但覆盖少；一般建议 2–3 页。页数越多，BOSS 页面访问次数越多。">?</span>
-          <input id="pagesPerQuery" type="number" min="1" max="10" value="2">
-        </label>
-        <label>岗位与搜索词最低匹配分 <span class="help-icon" tabindex="0" data-tooltip="0=不按相关度过滤；20=推荐；40 以上会明显更严格。v1.4.7 起主要按你填写的搜索词判断。">?</span>
-          <input id="minRelevanceScore" type="number" min="0" max="100" value="20">
-        </label>
-        <label>招聘者最近多久活跃 <span class="help-icon" tabindex="0" data-tooltip="用于过滤已知长期不活跃的岗位。BOSS 只在招聘者正在活跃时显示活跃文案，多数岗位读不到；无标签或标签跨过所选时间窗口的岗位会保留并标注“未核实”，只有当能确认超过所选窗口（如“半年前活跃”）时才过滤。">?</span>
-          <select id="recruiterActivityMaxDays">
-            <option value="0">不限制（岗位更多）</option>
-            <option value="60">60天内（宽松）</option>
-            <option value="30" selected>30天内（推荐）</option>
-            <option value="14">14天内（较严格）</option>
-            <option value="7">7天内（很严格）</option>
-          </select>
-        </label>
-      </div>
-
-      <details class="advanced-settings">
-        <summary>高级设置（一般不用改） <span>远程确认、详情补采、提前停止</span></summary>
-        <div class="grid advanced-grid">
-          <label>远程岗位怎么确认 <span class="help-icon" tabindex="0" data-tooltip="推荐“卡片看不清时打开详情确认”。只看卡片更快，但容易漏掉详情里才写明远程的岗位。">?</span>
-            <select id="remotePolicy">
-              <option value="cardOrDetail">卡片看不清时，再打开详情确认（推荐）</option>
-              <option value="cardOnly">只看列表卡片（更快，但容易漏）</option>
-              <option value="loose">不筛远程，只做标记（最宽松）</option>
+        <div class="grid">
+          <label>最低月薪门槛（K/月） <span class="help-icon" tabindex="0" data-tooltip="例如填 13 代表 13K/月。无法识别薪资的岗位也会被排除。">?</span>
+            <input id="minSalaryK" type="number" min="1" value="14">
+          </label>
+          <label>怎么判断薪资达标 <span class="help-icon" tabindex="0" data-tooltip="同一个 12–20K 岗位：看最低薪资时按 12K 判断；看中间值时按 16K 判断；看最高薪资时按 20K 判断。">?</span>
+            <select id="salaryMode">
+              <option value="minGte">看最低薪资（最严格）</option>
+              <option value="midGte">看区间中间值（平衡）</option>
+              <option value="maxGte">只要最高薪资达到（最宽松）</option>
             </select>
           </label>
-          <label>哪些岗位要打开详情页 <span class="help-icon" tabindex="0" data-tooltip="打开详情主要用于确认远程和获得完整 JD。它不会替代搜索，只会补充已经搜到的岗位信息。">?</span>
-            <select id="detailMode">
-              <option value="matched">筛选通过岗位 + 待确认远程（推荐）</option>
-              <option value="remote">只打开待确认远程岗位</option>
-              <option value="off">不打开详情页</option>
-            </select>
+          <label>每个关键词最多搜几页 <span class="help-icon" tabindex="0" data-tooltip="默认每词 1 页。增加关键词、页数或城市会增加访问量，超过本轮预算不会开始。">?</span>
+            <input id="pagesPerQuery" type="number" min="1" max="10" value="1">
           </label>
-          <label>最多打开多少个详情页 <span class="help-icon" tabindex="0" data-tooltip="限制本次最多补采多少个岗位详情。太低会影响远程确认和完整 JD 数量，但不会扩大 BOSS 搜索范围。">?</span>
-            <input id="detailLimit" type="number" min="0" max="200" value="40">
+          <label>岗位与搜索词最低匹配分 <span class="help-icon" tabindex="0" data-tooltip="0=不按相关度过滤；20=推荐；40 以上会明显更严格。v1.4.7 起主要按你填写的搜索词判断。">?</span>
+            <input id="minRelevanceScore" type="number" min="0" max="100" value="20">
           </label>
-          <label>什么时候提前停止翻页 <span class="help-icon" tabindex="0" data-tooltip="开启时，连续两次读到列表但没有新岗位就提前停。关闭后仍会在站点明确显示无结果、到达末页或连续三页无法读取时停止。">?</span>
-            <select id="smartStop">
-              <option value="true">连续没有新岗位就提前停止（推荐）</option>
-              <option value="false">按设定页数全部搜索</option>
+          <label>招聘者最近多久活跃 <span class="help-icon" tabindex="0" data-tooltip="用于过滤已知长期不活跃的岗位。BOSS 只在招聘者正在活跃时显示活跃文案，多数岗位读不到；无标签或标签跨过所选时间窗口的岗位会保留并标注“未核实”，只有当能确认超过所选窗口（如“半年前活跃”）时才过滤。">?</span>
+            <select id="recruiterActivityMaxDays">
+              <option value="0">不限制（岗位更多）</option>
+              <option value="60">60天内（宽松）</option>
+              <option value="30" selected>30天内（推荐）</option>
+              <option value="14">14天内（较严格）</option>
+              <option value="7">7天内（很严格）</option>
             </select>
           </label>
         </div>
+
+        <details class="advanced-settings">
+          <summary>高级设置（一般不用改） <span>远程确认、详情补采、提前停止</span></summary>
+          <div class="grid advanced-grid">
+            <label>远程岗位怎么确认 <span class="help-icon" tabindex="0" data-tooltip="推荐“卡片看不清时打开详情确认”。只看卡片更快，但容易漏掉详情里才写明远程的岗位。">?</span>
+              <select id="remotePolicy">
+                <option value="cardOrDetail">卡片看不清时，再打开详情确认（推荐）</option>
+                <option value="cardOnly">只看列表卡片（更快，但容易漏）</option>
+              </select>
+            </label>
+            <label>哪些岗位要打开详情页 <span class="help-icon" tabindex="0" data-tooltip="打开详情主要用于确认远程和获得完整 JD。它不会替代搜索，只会补充已经搜到的岗位信息。">?</span>
+              <select id="detailMode">
+                <option value="matched">筛选通过岗位 + 待确认远程（推荐）</option>
+                <option value="remote">只打开待确认远程岗位</option>
+                <option value="off">不打开详情页</option>
+              </select>
+            </label>
+            <label>最多打开多少个详情页 <span class="help-icon" tabindex="0" data-tooltip="限制本次最多补采多少个岗位详情。太低会影响远程确认和完整 JD 数量，但不会扩大 BOSS 搜索范围。">?</span>
+              <input id="detailLimit" type="number" min="0" max="24" value="8">
+            </label>
+            <label>什么时候提前停止翻页 <span class="help-icon" tabindex="0" data-tooltip="开启时，连续两次读到列表但没有新岗位就提前停。关闭后仍会在站点明确显示无结果、到达末页或连续三页无法读取时停止。">?</span>
+              <select id="smartStop">
+                <option value="true">连续没有新岗位就提前停止（推荐）</option>
+                <option value="false">按设定页数全部搜索</option>
+              </select>
+            </label>
+          </div>
+        </details>
+
+        <fieldset>
+          <legend>排除这些岗位 <span class="help-icon" tabindex="0" data-tooltip="勾选后，对应岗位即使薪资和搜索词匹配也会被过滤。">?</span></legend>
+          <label><input id="excludePartTime" type="checkbox" checked> 兼职/日结</label>
+          <label><input id="excludeIntern" type="checkbox"> 实习</label>
+          <label><input id="excludeAssistant" type="checkbox"> 助理</label>
+        </fieldset>
+      </div>
+      <details class="section coverage-settings">
+        <summary>搜索范围与结果提示</summary>
+        <div class="guidance-card">
+          <strong>当前实际覆盖范围</strong>
+          <p id="coverageSummary"></p>
+        </div>
+        <div class="guidance-card scarcity-card">
+          <strong>结果可能偏少的原因</strong>
+          <ul id="scarcityHints"></ul>
+        </div>
+        <p class="notice">城市会作为独立搜索范围执行。选择越多城市，搜索页数和访问次数越多；最多同时选择 20 个城市。先用武汉和精简词表；只有确实考虑新城市，再手动添加。</p>
+        <p class="field-help remote-help">用「关键词 + 远程」全国搜，再查办公证据。BOSS 不提供“只看远程”的链接参数；远程面试不算远程办公。</p>
       </details>
-
-      <fieldset>
-        <legend>排除这些岗位 <span class="help-icon" tabindex="0" data-tooltip="勾选后，对应岗位即使薪资和搜索词匹配也会被过滤。">?</span></legend>
-        <label><input id="excludePartTime" type="checkbox" checked> 兼职/日结</label>
-        <label><input id="excludeIntern" type="checkbox"> 实习</label>
-        <label><input id="excludeAssistant" type="checkbox"> 助理</label>
-      </fieldset>
     </section>
 
-    <p id="taskEstimate" class="task-estimate"></p>
-    <div class="guidance-card">
-      <strong>当前实际覆盖范围</strong>
-      <p id="coverageSummary"></p>
-    </div>
-    <div class="guidance-card scarcity-card">
-      <strong>结果可能偏少的原因</strong>
-      <ul id="scarcityHints"></ul>
-    </div>
-    <p class="notice">城市会作为独立搜索范围执行。选择越多城市，搜索页数和访问次数越多；最多同时选择 20 个城市。想先“多找一些”时，通常建议每个关键词搜 2–3 页、匹配分保持 20，再根据需要调整薪资门槛。</p>
+    <section id="panelQuick" class="panel scroll-panel" role="tabpanel" aria-labelledby="tabQuick" hidden>
+      <div class="section quick-save">
+        <h2 id="quickHeading" class="section-title">当前岗位快存</h2>
+        <p class="field-help">在 BOSS 打开一条独立职位详情，先核对正文，再决定是否同步。</p>
+        <button id="quickCapture" type="button" class="compact-primary" disabled>采集当前岗位</button>
+        <div id="quickPreview" hidden>
+          <h3 id="quickJobTitle"></h3>
+          <p id="quickJobMeta"></p>
+          <p id="quickQuality"></p>
+          <label for="quickDescription" class="sub-label">岗位正文（只读）</label>
+          <textarea id="quickDescription" rows="5" readonly></textarea>
+          <div id="quickActions" hidden>
+            <label for="quickTarget">同步目标</label>
+            <select id="quickTarget">
+              <option value="local">本地正式工作台（8102 / 3102）</option>
+              <option value="development">本地开发环境（8000 / 3000）</option>
+            </select>
+            <div class="quick-buttons">
+              <button id="quickSync" type="button" class="primary-button">确认并同步到本机 JobLens</button>
+              <button id="quickDownload" type="button" class="secondary" hidden>下载这条岗位的 JSON</button>
+            </div>
+          </div>
+        </div>
+        <p id="quickStatus" role="status" aria-live="polite"></p>
+        <button id="quickOpenImport" type="button" class="text-button" hidden>打开最近一次成功的快存记录</button>
+      </div>
+    </section>
 
-    <button id="start" class="primary-button">开始搜索并自动导出</button>
-    <div class="secondary-row">
-      <button id="downloadCsv" class="secondary">上次 CSV</button>
-      <button id="downloadJson" class="secondary">完整报告</button>
-      <button id="syncJobLens" class="secondary">同步到 JobLens</button>
-      <button id="openJobLensImport" class="secondary" hidden>查看本次导入</button>
-      <button id="downloadDiagnostics" class="secondary">诊断 JSON</button>
-      <button id="downloadRequirementReview" class="secondary">Requirement 验收数据</button>
-    </div>
-    <p id="status">请先确认当前 Chrome 已登录 BOSS 直聘。</p>
+    <section id="panelResults" class="panel scroll-panel" role="tabpanel" aria-labelledby="tabResults" hidden>
+      <div class="section">
+        <h2 class="section-title">上次搜索</h2>
+        <p id="resultSummary" class="result-summary">还没有可查看的搜索结果。完成一次搜索后，可在这里重新导出或同步。</p>
+        <div class="secondary-row">
+          <button id="downloadCsv" class="secondary">上次 CSV</button>
+          <button id="downloadJson" class="secondary">完整报告</button>
+          <button id="syncJobLens" class="secondary">同步到 JobLens</button>
+          <button id="openJobLensImport" class="secondary" hidden>查看本次导入</button>
+          <button id="downloadDiagnostics" class="secondary">诊断 JSON</button>
+          <button id="downloadRequirementReview" class="secondary">Requirement 验收数据</button>
+        </div>
+        <p id="resultStatus" class="action-status" role="status"></p>
+      </div>
+    </section>
   </main>
   <script src="cities.js"></script>
   <script src="lib.js"></script>
