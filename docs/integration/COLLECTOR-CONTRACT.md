@@ -23,11 +23,11 @@
 
 ## 2. 当前 Collector Report 结构
 
-v1.6.6 沿用既有结构（后端保留旧版本兼容）：
+v1.6.8 沿用既有结构（后端保留旧版本兼容）：
 
 ```json
 {
-  "version": "1.6.6",
+  "version": "1.6.8",
   "generatedAt": "...",
   "config": {},
   "statistics": {},
@@ -37,6 +37,8 @@ v1.6.6 沿用既有结构（后端保留旧版本兼容）：
 ```
 
 Agent 系统优先导入 `jobs`，并按 `JobImport` 完整持久化 `candidates`，作为诊断和后续重新筛选数据；普通 API 只公开 candidate 汇总，不公开 raw。
+
+从 v1.6.8 起，页面给出了薪资但未能核实时，候选报告记录 `salaryDecodeFailed: true`，薪资数值为 `null`，可通过 `salaryOriginalText` 查原证据。诊断不再包含全局 `learnedDigitMap`，改为报告 `digitMapBijectionOk`、`salaryVerifiedFontMapCount`、`salaryDecodeFailedCount` 和最多 10 条 `salaryDecodeMismatchSamples`。没有映射可用时验证通过数为 0。
 
 从 v1.6.0 起，当前岗位快存只在用户核对并确认后提交。报告包含一个 `jobs` 项（`full_jd` 且 `requirementReviewEligible=true`）、空 `candidates`；来源网址不含查询参数或片段，不传整页原始文本。复用 `POST /api/v1/job-imports`，默认本机 `8102`、导入记录在 `3102`；可显式切换到 `8000/3000`，不改变批量同步目标。历史导入快照保留提交的正文，岗位展示仍使用既有文本规范化。
 
@@ -214,7 +216,7 @@ API Token
 
 ## 7. 向后兼容
 
-Agent Importer 当前显式支持 `1.3.1`、`1.4.0`–`1.4.9`、`1.5.0`、`1.6.0`、`1.6.1`、`1.6.2`、`1.6.3`、`1.6.4`、`1.6.5` 和 `1.6.6`，未来仍不应把业务代码强耦合到单一版本。
+Agent Importer 当前显式支持 `1.3.1`、`1.4.0`–`1.4.9`、`1.5.0` 和 `1.6.0`–`1.6.8`，未来仍不应把业务代码强耦合到单一版本。
 
 建议：
 
