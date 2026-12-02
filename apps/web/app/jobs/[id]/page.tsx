@@ -178,6 +178,8 @@ export default async function JobDetailPage({
   const hasEnoughDescription = descriptionIssue === null;
   const localProduct = process.env.JOBLENS_LOCAL_PRODUCT === "1";
   const showFactReview = !publicDemoEnabled() && (localProduct || isPrivateWorkspaceBuild());
+  // The public backend does not permit availability mutations, even in a sample session.
+  const canChangeAvailability = !publicDemoEnabled();
   const canEditDescription = job.source === "manual" && !publicDemoEnabled();
   const descriptionRevision = canEditDescription ? createHash("sha256").update(job.description ?? "").digest("hex") : null;
   const descriptionHelp = descriptionIssue && canEditDescription
@@ -485,9 +487,9 @@ export default async function JobDetailPage({
             {job.source !== "manual" ? <div><span className="meta-label">该来源记录时间</span><strong>{formatDateTime(job.lastSeenAt ?? null)}</strong></div> : null}
           </div>
           <p className="muted-copy">{job.source === "manual" ? "此内容由用户手动粘贴，保存时间不代表岗位发布时间或仍在招聘，请自行核实岗位有效性。" : "该时间来自来源记录，缺失时可能使用报告时间或系统记录时间；不代表岗位仍在招聘，请打开原始岗位核实。"}</p>
-          <div id="job-consideration" tabIndex={-1}>
+          {canChangeAvailability && <div id="job-consideration" tabIndex={-1}>
             <JobAvailabilityControl jobId={job.id} inactive={job.userMarkedInactive} revision={job.availabilityRevision} />
-          </div>
+          </div>}
           <div className="actions" style={{marginTop: 24}}>
             {job.sourceUrl ? <a className="button" href={job.sourceUrl} target="_blank" rel="noreferrer">
               打开原始岗位 ↗

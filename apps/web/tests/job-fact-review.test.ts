@@ -66,6 +66,8 @@ test("job details enable browser-only notes for local and signed-in workspaces, 
   assert.match(page, /const showFactReview = !publicDemoEnabled\(\) && \(localProduct \|\| isPrivateWorkspaceBuild\(\)\)/);
   assert.ok(page.indexOf("job = await fetchJobDetail(id)") < page.indexOf("const showFactReview"));
   assert.match(page, /showFactReview && <JobFactReviewPanel/);
+  assert.match(page, /const canChangeAvailability = !publicDemoEnabled\(\)/);
+  assert.match(page, /canChangeAvailability && <div id="job-consideration"/);
   assert.match(panel, /localStorage\.setItem/);
   assert.doesNotMatch(panel, /fetch\(|userMarkedInactive/);
   assert.match(panel, /href="#job-consideration"/);
