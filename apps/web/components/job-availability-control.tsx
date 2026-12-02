@@ -2,17 +2,17 @@
 
 import {workspaceFetch} from "@/lib/workspace-path";
 import {useState} from "react";
-import {useRouter} from "next/navigation";
+import {jobDocumentRoute} from "@/lib/authorized-model-results";
 
 export function JobAvailabilityControl({jobId, inactive, revision}: {
   jobId: string; inactive?: boolean; revision?: number;
 }) {
-  const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const known = typeof inactive === "boolean" && Number.isSafeInteger(revision) && revision! >= 0;
   async function change() {
     if (!known || pending) return;
+    const startedOn = jobDocumentRoute(window.location);
     setPending(true); setMessage("");
     try {
       const response = await workspaceFetch(`/api/jobs/${encodeURIComponent(jobId)}/user-availability`, {
@@ -21,9 +21,11 @@ export function JobAvailabilityControl({jobId, inactive, revision}: {
       });
       const result = await response.json();
       if (!response.ok || result.jobId !== jobId || result.userMarkedInactive !== !inactive ||
-          !Number.isSafeInteger(result.availabilityRevision)) throw new Error();
+          !Number.isSafeInteger(result.availabilityRevision) || result.availabilityRevision <= revision!) throw new Error();
       setMessage("标记已保存，正在更新页面。");
-      router.refresh();
+      // The client router can retain pre-save detail content even after the
+      // server confirms a newer revision. Do not reload a page the user left.
+      if (jobDocumentRoute(window.location) === startedOn) window.location.reload();
     } catch {
       setMessage("保存结果尚未确认或标记已变化，请刷新页面核对后再操作。");
     } finally { setPending(false); }

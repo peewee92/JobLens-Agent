@@ -9,6 +9,7 @@ import {careerContextReleaseBlockerCopy} from "@/lib/career-context";
 import {JobReportComparison} from "@/components/job-report-comparison";
 import {JobDescriptionObservationsView} from "@/components/job-description-observations";
 import {JobAvailabilityControl} from "@/components/job-availability-control";
+import {JobFactReviewPanel} from "@/components/job-fact-review-panel";
 import {validImportMatchInputs} from "@/lib/import-match-readiness";
 import {PreferenceCheckList} from "@/components/preference-check-list";
 import Link from "next/link";
@@ -175,6 +176,7 @@ export default async function JobDetailPage({
   const descriptionIssue = jobDescriptionIssue(job.description, job);
   const hasEnoughDescription = descriptionIssue === null;
   const localProduct = process.env.JOBLENS_LOCAL_PRODUCT === "1";
+  const showFactReview = localProduct && !publicDemoEnabled();
   const canEditDescription = job.source === "manual" && !publicDemoEnabled();
   const descriptionRevision = canEditDescription ? createHash("sha256").update(job.description ?? "").digest("hex") : null;
   const descriptionHelp = descriptionIssue && canEditDescription
@@ -223,12 +225,15 @@ export default async function JobDetailPage({
 
           <div className="tags">
             {job.area ? <span className="tag">{job.area}</span> : null}
-            <RemoteStatusPill status={job.remoteStatus} />
-            {job.remoteConfidence === "high" ? <span className="tag">远程信息较明确</span> : null}
+            {showFactReview && job.remoteStatus === "confirmed"
+              ? <span className="status-pill status-confirmed">采集时有远程线索</span>
+              : <RemoteStatusPill status={job.remoteStatus} />}
+            {!showFactReview && job.remoteConfidence === "high" ? <span className="tag">远程信息较明确</span> : null}
           </div>
 
           <nav className="jl-inline jl-job-outline" aria-label="岗位详情目录">
             <a href="#job-description">岗位原文</a>
+            {showFactReview && <a href="#job-fact-review">投递前核对</a>}
             <a href="#job-requirements">岗位要求</a>
             <a href="#job-match">匹配依据</a>
           </nav>
@@ -241,6 +246,8 @@ export default async function JobDetailPage({
               description={job.description ?? ""} revision={descriptionRevision} saved={savedRevision === descriptionRevision} />}
             <JobDescriptionObservationsView history={descriptions} />
           </section>
+
+          {showFactReview && <JobFactReviewPanel jobId={job.id} sourceUrl={job.sourceUrl} />}
 
           {job.skills.length > 0 && <section className="detail-section">
             <h2>技能标签</h2>
@@ -477,7 +484,9 @@ export default async function JobDetailPage({
             {job.source !== "manual" ? <div><span className="meta-label">该来源记录时间</span><strong>{formatDateTime(job.lastSeenAt ?? null)}</strong></div> : null}
           </div>
           <p className="muted-copy">{job.source === "manual" ? "此内容由用户手动粘贴，保存时间不代表岗位发布时间或仍在招聘，请自行核实岗位有效性。" : "该时间来自来源记录，缺失时可能使用报告时间或系统记录时间；不代表岗位仍在招聘，请打开原始岗位核实。"}</p>
-          <JobAvailabilityControl jobId={job.id} inactive={job.userMarkedInactive} revision={job.availabilityRevision} />
+          <div id="job-consideration" tabIndex={-1}>
+            <JobAvailabilityControl jobId={job.id} inactive={job.userMarkedInactive} revision={job.availabilityRevision} />
+          </div>
           <div className="actions" style={{marginTop: 24}}>
             {job.sourceUrl ? <a className="button" href={job.sourceUrl} target="_blank" rel="noreferrer">
               打开原始岗位 ↗
