@@ -11,7 +11,10 @@
     assessDescriptionQuality,
     findSalaryInText,
     parseSalary,
-    inferDigitMap,
+    PUA_DIGITS,
+    PUA_PATTERN,
+    isSalaryDigitMap,
+    resolveSalaryEvidence,
     detectRemote,
     parseRecruiterActivity,
     extractSkills
@@ -28,12 +31,12 @@
     'data-text'
   ];
 
-  function getElementText(element, digitMap = {}) {
+  function getElementText(element) {
     if (!element) return '';
     const values = [];
     const seen = new Set();
     const push = raw => {
-      const value = decodeBossText(raw || '', digitMap).text;
+      const value = decodeBossText(raw || '').text;
       if (!value || seen.has(value)) return;
       seen.add(value);
       values.push(value);
@@ -43,81 +46,32 @@
     return clean(values.join(' '));
   }
 
-  function pickText(root, selectors, digitMap = {}) {
+  function pickText(root, selectors) {
     for (const selector of selectors) {
       const element = root.querySelector(selector);
-      const text = getElementText(element, digitMap);
+      const text = getElementText(element);
       if (text) return text;
     }
     return '';
   }
 
-  function collectText(root, selectors, digitMap = {}) {
+  function collectText(root, selectors) {
     const values = [];
     for (const selector of selectors) {
       for (const element of root.querySelectorAll(selector)) {
-        const text = getElementText(element, digitMap);
+        const text = getElementText(element);
         if (text && !values.includes(text)) values.push(text);
       }
     }
     return values.join(' / ');
   }
 
-  function collectAttributeCandidates(root, digitMap = {}) {
-    const values = [];
-    const elements = [root, ...root.querySelectorAll('*')].slice(0, 350);
-    for (const element of elements) {
-      for (const attr of element.getAttributeNames?.() || []) {
-        if (!/(salary|pay|wage|money|price|label|title|text|aria)/i.test(attr)) continue;
-        const raw = element.getAttribute(attr);
-        const decoded = decodeBossText(raw || '', digitMap).text;
-        if (decoded && !values.includes(decoded)) values.push(decoded);
-      }
-    }
-    return values;
-  }
-
-  function findSalaryWithSource({ title, rawText, card, digitMap }) {
-    const sources = [];
-    const push = (source, value) => {
-      const salary = findSalaryInText(value, digitMap);
-      if (salary && !sources.some(item => item.salary === salary)) sources.push({ source, salary });
-    };
-
-    push('title', title);
-
-    const selectors = [
-      '.job-salary',
-      '.salary',
-      '[class*="job-salary"]',
-      '[class~="salary"]',
-      '[class$="salary"]',
-      '[class*="salary"]',
-      '[class*="pay"]',
-      '[class*="wage"]'
-    ];
-    for (const selector of selectors) {
-      for (const element of card.querySelectorAll(selector)) {
-        push(`selector:${selector}`, getElementText(element, digitMap));
-      }
-    }
-
-    for (const candidate of collectAttributeCandidates(card, digitMap)) push('attribute', candidate);
-    push('cardTextDecoded', rawText);
-
-    return {
-      salary: sources[0]?.salary || '',
-      salarySource: sources[0]?.source || 'none',
-      salaryCandidates: sources.slice(0, 8)
-    };
-  }
-
   function escapeRegExp(value = '') {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
-  function findAreaInText(text = '', digitMap = {}, meta = {}) {
-    const normalized = decodeBossText(text, digitMap).text;
+  function findAreaInText(text = '', meta = {}) {
+    const normalized = decodeBossText(text).text;
     const cityName = clean(meta.cityName || (meta.scopeType === 'city' ? meta.scope : ''));
     const patterns = [];
     if (cityName) {
@@ -134,16 +88,6 @@
     return '';
   }
 
-  function learnPageDigitMap(cards, initialMap = {}) {
-    let map = { ...(initialMap || {}) };
-    for (const card of cards) {
-      const rawText = clean(card.innerText || card.textContent);
-      const title = clean(card.querySelector('.job-name, .job-title, [class*="job-name"], [class*="job-title"]')?.textContent);
-      map = inferDigitMap(title, rawText, map);
-    }
-    return map;
-  }
-
   const RECOMMENDATIONS = '.recommend-job, .job-recommend, .similar-job, aside';
   const JOB_LINK_SELECTOR = 'a[href*="/job_detail/"]';
   const NEW_LIST_SELECTOR = '.page-jobs-main .job-recommend-result .job-list-container > ul.rec-job-list';
@@ -155,6 +99,105 @@
     && getComputedStyle(node).visibility === 'visible';
   const allVisible = (root, selector) => [...root.querySelectorAll(selector)].filter(visible);
   const visibleText = node => clean(node?.innerText || '');
+
+  // Full glyph equality, not OCR or similarity. The key represents an exact cropped
+  // alpha mask at a fixed size in this browser; translations and side bearings don't matter.
+  function glyphKey(ctx, font, char) {
+    ctx.font = font;
+    ctx.clearRect(0, 0, 96, 96);
+    ctx.fillText(char, 10, 76);
+    const pixels = ctx.getImageData(0, 0, 96, 96).data;
+    let x0 = 96, x1 = -1, y0 = 96, y1 = -1;
+    for (let i = 3; i < pixels.length; i += 4) {
+      if (pixels[i] <= 127) continue;
+      const offset = (i - 3) / 4;
+      const x = offset % 96;
+      const y = Math.floor(offset / 96);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    if (x1 < 0 || x0 === 0 || y0 === 0 || x1 === 95 || y1 === 95) return '';
+    let mask = '';
+    for (let y = y0; y <= y1; y += 1) {
+      for (let x = x0; x <= x1; x += 1) mask += pixels[(y * 96 + x) * 4 + 3] > 127 ? '1' : '0';
+    }
+    return `${x1 - x0 + 1}x${y1 - y0 + 1}:${mask}`;
+  }
+
+  function readSalaryDigitMap(node, cache) {
+    if (!document.fonts || document.fonts.status !== 'loaded' || !document.createTreeWalker) return null;
+    try {
+      // Salary spans can contain differently styled children. Only use a single
+      // actual style for all encoded digits in this node.
+      const fonts = new Set();
+      const walker = document.createTreeWalker(node, 4); // SHOW_TEXT
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        if (!PUA_PATTERN.test(text.nodeValue) || !visible(text.parentElement)) continue;
+        const style = getComputedStyle(text.parentElement);
+        if ((style.fontVariantNumeric && style.fontVariantNumeric !== 'normal')
+          || (style.fontFeatureSettings && style.fontFeatureSettings !== 'normal')
+          || (style.fontVariationSettings && style.fontVariationSettings !== 'normal')) return null;
+        fonts.add(`${style.fontStyle} ${style.fontWeight} 64px ${style.fontFamily}`);
+      }
+      if (fonts.size !== 1) return null;
+      const [font] = fonts;
+      if (cache.has(font)) return cache.get(font);
+      if (!document.fonts.check(font, PUA_DIGITS + '0123456789')) return null;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 96;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      const prefix = font.slice(0, font.indexOf('64px ') + 5);
+      const references = new Map();
+      for (const referenceFont of new Set([font, ...['Arial', 'sans-serif', 'Roboto', 'system-ui', 'monospace'].map(family => prefix + family)])) {
+        for (const digit of '0123456789') {
+          const key = glyphKey(ctx, referenceFont, digit);
+          if (!key) continue;
+          if (!references.has(key)) references.set(key, digit);
+          else if (references.get(key) !== digit) references.set(key, null);
+        }
+      }
+      const map = Object.fromEntries([...PUA_DIGITS].map(char => [char, references.get(glyphKey(ctx, font, char))]));
+      const verified = isSalaryDigitMap(map) ? map : null;
+      cache.set(font, verified);
+      return verified;
+    } catch {
+      return null;
+    }
+  }
+
+  async function waitForSalaryFonts() {
+    if (!document.fonts || document.fonts.status === 'loaded') return;
+    let timer;
+    try {
+      await Promise.race([document.fonts.ready, new Promise(resolve => { timer = setTimeout(resolve, 600); })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function readSalary(nodes, context, cache = new Map()) {
+    const primary = [];
+    for (const { node, source } of nodes) {
+      const text = visibleText(node).replace(/^薪资[：:]\s*/, '');
+      if (text) primary.push({ text, source, digitMap: PUA_PATTERN.test(text) ? readSalaryDigitMap(node, cache) : null });
+      for (const attr of ['data-salary', 'data-job-salary', 'data-pay', 'data-wage', 'aria-label', 'title']) {
+        const text = clean(node.getAttribute?.(attr)).replace(/^薪资[：:]\s*/, '');
+        if (text && !PUA_PATTERN.test(text)) primary.push({ text, source: `attribute:${attr}` });
+      }
+    }
+    return resolveSalaryEvidence(primary, context);
+  }
+
+  function salaryNodes(card, selectors) {
+    const nodes = new Map();
+    for (const selector of selectors) {
+      for (const node of [...allVisible(card, selector), card.querySelector(selector)].filter(Boolean)) {
+        if (visible(node) && !node.closest(RECOMMENDATIONS) && !nodes.has(node)) nodes.set(node, `selector:${selector}`);
+      }
+    }
+    return [...nodes].map(([node, source]) => ({ node, source }));
+  }
 
   function hasBlockingOverlay() {
     return VERIFICATION_TEXT.test(document.title) || /登录后查看职位/.test(document.title)
@@ -201,7 +244,7 @@
       && Number(params.get('page') || 1) === meta.page;
   }
 
-  function extractList(meta = {}, initialDigitMap = {}) {
+  function extractList(meta = {}) {
     let layout = null;
     const pageFailure = (pageState, issue = '') => ({ jobs: [], pageState, issue, layout, blocked: pageState === 'blocked' });
     if (hasBlockingOverlay()) return pageFailure('blocked');
@@ -271,11 +314,11 @@
       }
     }
     const cards = [...new Set(cardFor.values())];
-    const digitMap = learnPageDigitMap(cards, initialDigitMap);
+    const salaryMapCache = new Map();
     const seen = new Set();
     const jobs = [];
     let puaCards = 0;
-    let decodedCharacters = 0;
+
 
     for (const anchor of anchors) {
       const url = currentBossJobUrl(anchor.href);
@@ -284,39 +327,34 @@
       if (!card) continue;
 
       const originalRawText = newLayout ? visibleText(card) : clean(card.innerText || card.textContent);
-      const decoded = decodeBossText(originalRawText, digitMap);
-      const rawText = decoded.text;
+      const rawText = originalRawText;
       if (!rawText) continue;
-      if (decoded.hadPua) puaCards += 1;
-      decodedCharacters += decoded.decodedCount;
+      if (PUA_PATTERN.test(originalRawText)) puaCards += 1;
 
       const visibleField = key => {
         const node = card.querySelector(key);
-        return node && visible(node) && outsideRecommendations(node) ? decodeBossText(visibleText(node), digitMap).text : '';
+        return node && visible(node) && outsideRecommendations(node) ? decodeBossText(visibleText(node)).text : '';
       };
-      let title = newLayout ? decodeBossText(visibleText(anchor), digitMap).text
-        : pickText(card, selectors.title, digitMap) || getElementText(anchor, digitMap);
+      let title = newLayout ? decodeBossText(visibleText(anchor)).text
+        : pickText(card, selectors.title) || getElementText(anchor);
       let area = newLayout ? visibleField('.company-location') || visibleField('.job-location')
-        : pickText(card, selectors.area, digitMap);
+        : pickText(card, selectors.area);
       const company = newLayout ? visibleField('.company-name') || visibleField('a[href*="/gongsi/"]')
-        : pickText(card, selectors.company, digitMap);
+        : pickText(card, selectors.company);
       const tags = newLayout ? allVisible(card, '.tag-list li').filter(outsideRecommendations).map(visibleText).join(' | ')
-        : collectText(card, selectors.tags, digitMap);
-      const salaryText = newLayout ? visibleField('.job-salary') : '';
-      const salary = salaryText && !decodeBossText(salaryText, digitMap).unknownPua.length
-        ? findSalaryInText(salaryText, digitMap) : '';
-      const salaryResult = newLayout ? {
-        salary: salary || '',
-        salarySource: salary ? 'selector:.job-salary' : 'rec_job_list_unavailable',
-        salaryCandidates: salary ? [{ source: 'selector:.job-salary', salary }] : []
-      } : findSalaryWithSource({ title, rawText, card, digitMap });
+        : collectText(card, selectors.tags);
+      const salaryResult = readSalary(
+        salaryNodes(card, newLayout ? ['.job-salary'] : ['.job-salary', '.salary', '[class~="salary"]', '[data-salary]', '[data-job-salary]']),
+        { title: visibleText(anchor), tags: allVisible(card, '.tag-list li, .tag-list span').filter(outsideRecommendations).map(visibleText) },
+        salaryMapCache
+      );
 
-      if (!newLayout && (!area || area.length > 100)) area = findAreaInText(rawText, digitMap, meta);
+      if (!newLayout && (!area || area.length > 100)) area = findAreaInText(rawText, meta);
       if (!newLayout && (!title || title.length > 140)) {
         const chunks = rawText.split(/\s{2,}|\n/).map(clean).filter(Boolean);
         title = chunks.find(chunk => (
           chunk.length <= 90
-          && !findSalaryInText(chunk, digitMap)
+          && !findSalaryInText(chunk)
           && !/(经验|学历|公司|招聘者|远程)/.test(chunk)
           && !(meta.cityName && chunk.includes(meta.cityName))
         )) || title;
@@ -332,9 +370,7 @@
       jobs.push({
         ...meta,
         title,
-        salary: salaryResult.salary,
-        salarySource: salaryResult.salarySource,
-        salaryCandidates: salaryResult.salaryCandidates,
+        ...salaryResult,
         area,
         company,
         experience,
@@ -348,18 +384,16 @@
         url,
         rawText,
         originalRawText,
-        puaDecodedCount: decoded.decodedCount,
         collectedAt: new Date().toISOString()
       });
     }
 
-    const pageDecoded = decodeBossText(visibleText(list), digitMap);
+    const pageText = visibleText(list);
     const explicitEmpty = anchors.length === 0
-      && /^(?:暂无(?:相关)?(?:职位|岗位)|未找到(?:相关)?(?:职位|岗位)|没有找到(?:相关)?(?:职位|岗位))[。！!]?$/.test(pageDecoded.text);
-    const blocked = anchors.length === 0 && VERIFICATION_TEXT.test(pageDecoded.text);
+      && /^(?:暂无(?:相关)?(?:职位|岗位)|未找到(?:相关)?(?:职位|岗位)|没有找到(?:相关)?(?:职位|岗位))[。！!]?$/.test(pageText);
+    const blocked = anchors.length === 0 && VERIFICATION_TEXT.test(pageText);
     return {
       jobs: blocked ? [] : jobs,
-      digitMap,
       blocked,
       layout,
       pageState: blocked ? 'blocked' : jobs.length ? 'read' : explicitEmpty ? 'no_results' : 'unready',
@@ -370,32 +404,39 @@
       extraction: {
         anchors: anchors.length,
         uniqueCards: cards.length,
-        puaCards,
-        decodedCharacters,
-        unknownPua: pageDecoded.unknownPua
+        puaCards
       }
     };
   }
 
-  async function scrapeSearchPage(meta, digitMap) {
+  async function scrapeSearchPage(meta) {
     // Navigation complete does not imply that the search application has rendered.
     // Wait on the same page for 16 half-second ticks; never scroll an unread shell.
-    let result = extractList(meta, digitMap);
+    await waitForSalaryFonts();
+    let result = extractList(meta);
     for (let tick = 0; result.pageState === 'unready' && tick < 16; tick += 1) {
       await new Promise(resolve => setTimeout(resolve, 500));
-      result = extractList(meta, digitMap);
+      result = extractList(meta);
     }
-    if (result.pageState !== 'read' || result.layout === 'rec_job_list') return result;
+    if (result.pageState !== 'read') return result;
+    if (result.layout === 'rec_job_list') {
+      if (document.fonts?.status === 'loading') {
+        await waitForSalaryFonts();
+        return extractList(meta);
+      }
+      return result;
+    }
     await autoScroll(() => searchContextMatches(meta) && !hasBlockingOverlay());
-    return extractList(meta, result.digitMap);
+    await waitForSalaryFonts();
+    return extractList(meta);
   }
 
   function captureCurrentJob(expectedUrl) {
     return readCurrentJob(expectedUrl);
   }
 
-  function extractDetail(meta = {}, digitMap = {}) {
-    const result = readCurrentJob(meta.url, { bulk: true, expectedTitle: meta.title, digitMap });
+  function extractDetail(meta = {}) {
+    const result = readCurrentJob(meta.url, { bulk: true, expectedTitle: meta.title });
     if (result.status === 'blocked') return { blocked: true };
     if (result.status === 'conflict') return { error: `岗位详情来源冲突（${result.reason}），未使用该页字段` };
     if (result.status !== 'preview' || !result.job.description) return { error: '岗位详情尚未就绪或地址已变化' };
@@ -403,7 +444,7 @@
   }
 
   // Bulk and quick save use the same visible, identifiable job, never the whole page.
-  function readCurrentJob(expectedUrl, { bulk = false, expectedTitle, digitMap = {} } = {}) {
+  function readCurrentJob(expectedUrl, { bulk = false, expectedTitle } = {}) {
     const all = allVisible;
     const pageUrl = currentBossJobUrl(location.href);
     if (hasBlockingOverlay()) return { status: 'blocked' };
@@ -438,8 +479,8 @@
       .map(visibleText).filter(Boolean))];
     if (titles.length > 1) return conflict('多个岗位标题');
     if (companies.length > 1) return conflict('公司来源不一致');
-    const title = decodeBossText(visibleText(titles[0]), digitMap).text;
-    if (title && expectedTitle && title !== decodeBossText(expectedTitle, digitMap).text) {
+    const title = decodeBossText(visibleText(titles[0])).text;
+    if (title && expectedTitle && title !== decodeBossText(expectedTitle).text) {
       return conflict('列表与详情标题不一致');
     }
     const company = companies[0] || '';
@@ -451,7 +492,7 @@
     if (node && all(node, outsideDescription).length) return conflict('岗位描述混入其他区域');
     const section = node?.closest('.job-detail-section') || node;
     const layout = node ? getComputedStyle(node) : null;
-    const raw = decodeBossMultilineText(node?.innerText || '', digitMap).text;
+    const raw = decodeBossMultilineText(node?.innerText || '').text;
     const folded = Boolean(node && (
       node.closest('.job-sec-text.is-collapsed, .job-sec-text.collapsed')
       || (node.scrollHeight > node.clientHeight && (Number(layout.webkitLineClamp) > 0 || /^(?:hidden|clip)$/.test(layout.overflowY)))
@@ -479,25 +520,19 @@
     const quality = assessDescriptionQuality({ description, ...provenance });
     const areaText = visibleText(all(banner, '.job-info .text-city, .job-info .job-area, .job-info .job-location')[0]);
     const area = areaText && areaText.normalize('NFKC').length <= 255 ? areaText : null;
-    const salaryText = visibleText(all(banner, '.name .salary, .job-salary, .salary')[0]);
-    const decodedSalary = decodeBossText(salaryText, digitMap);
-    const salary = salaryText.length <= 80 && !decodedSalary.unknownPua.length
-      ? findSalaryInText(decodedSalary.text) || (bulk ? decodedSalary.text : '') : '';
-    const numbers = parseSalary(salary);
-    const invalidSalary = [numbers.minK, numbers.maxK].some(value => value !== null && !Number.isFinite(value))
-      || (numbers.minK !== null && numbers.maxK !== null && numbers.maxK < numbers.minK);
+    const salary = readSalary(all(banner, '.name .salary, .job-salary, .salary')
+      .map(node => ({ node, source: 'detail_salary' })), { title: visibleText(titles[0]) });
+    const numbers = parseSalary(salary.salary);
     const remote = detectRemote({ title, area, description });
     if (currentBossJobUrl(location.href) !== pageUrl) return { status: 'changed' };
     return { status: 'preview', job: {
-      url: pageUrl, title, company, area, salary: invalidSalary ? '' : salary,
-      salaryMinK: invalidSalary ? null : numbers.minK, salaryMaxK: invalidSalary ? null : numbers.maxK,
+      url: pageUrl, title, company, area, ...salary, salaryMinK: numbers.minK, salaryMaxK: numbers.maxK,
       description, ...provenance, ...quality,
       remoteStatus: remote.status, remoteConfidence: remote.confidence,
       skills: extractSkills({ description }),
       ...(bulk ? {
         recruiterActive: parseRecruiterActivity(visibleText(banner)).label,
-        publishedAt: (visibleText(banner).match(/发布于\s*([^\s]{2,20})/) || [])[1] || '',
-        puaDecodedCount: decodedSalary.decodedCount
+        publishedAt: (visibleText(banner).match(/发布于\s*([^\s]{2,20})/) || [])[1] || ''
       } : {})
     } };
   }
@@ -510,7 +545,8 @@
     captureCurrentJob,
     extractDetail,
     extractList,
-    scrapeSearchPage
+    scrapeSearchPage,
+    readSalaryDigitMap
   };
   if (globalThis.__BOSS_JOB_FILTER_TEST__) return;
 
@@ -521,16 +557,13 @@
     }
 
     if (message?.type === 'CAPTURE_CURRENT_JOB') {
-      try {
-        sendResponse(captureCurrentJob(message.expectedUrl));
-      } catch {
-        sendResponse({ status: 'unready' });
-      }
-      return;
+      waitForSalaryFonts().then(() => sendResponse(captureCurrentJob(message.expectedUrl)))
+        .catch(() => sendResponse({ status: 'unready' }));
+      return true;
     }
 
     if (message?.type === 'SCRAPE_PAGE') {
-      scrapeSearchPage(message.meta || {}, message.digitMap || {}).then(sendResponse).catch(() => sendResponse({
+      scrapeSearchPage(message.meta || {}).then(sendResponse).catch(() => sendResponse({
         jobs: [],
         blocked: false,
         salarySamples: [],
@@ -543,7 +576,8 @@
     if (message?.type === 'SCRAPE_DETAIL') {
       (async () => {
         await new Promise(resolve => setTimeout(resolve, 900));
-        sendResponse(extractDetail(message.meta || {}, message.digitMap || {}));
+        await waitForSalaryFonts();
+        sendResponse(extractDetail(message.meta || {}));
       })().catch(error => sendResponse({
         blocked: false,
         error: String(error),

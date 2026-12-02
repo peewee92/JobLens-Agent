@@ -19,7 +19,8 @@
     extractSkills,
     scoreRelevance,
     employmentFlags,
-    normalizeDigitMap,
+    PUA_PATTERN,
+    sameSalary,
     currentBossJobUrl
   } = globalThis.BossJobFilterLib;
 
@@ -38,10 +39,10 @@
     pageStats: [],
     searchPageLimit: 0,
     searchStopReason: null,
-    digitMap: normalizeDigitMap({}),
     detailStats: {
       plannedAccepted: 0,
       plannedRemoteCandidates: 0,
+      plannedSalaryChecks: 0,
       deferredAccepted: 0,
       attempted: 0,
       succeeded: 0,
@@ -178,10 +179,6 @@
     return `https://www.zhipin.com${JOB_SEARCH_PATH}?${params.toString()}`;
   }
 
-  function mergeDigitMap(next = {}) {
-    state.digitMap = { ...state.digitMap, ...(next || {}) };
-  }
-
   function salaryPasses(salary, config) {
     const threshold = Number(config.minSalaryK || 14);
     if (!['monthlyK', 'annualWan'].includes(salary.type) || salary.minK == null) return false;
@@ -193,9 +190,61 @@
     return salary.minK >= threshold;
   }
 
+  const salaryMapSignatureOk = value => typeof value === 'string' && /^\d{10}$/.test(value) && new Set(value).size === 10;
+  const validMapSignatures = values => normalizeStringList(values, { separator: null, maxItems: 20, maxItemLength: 40 })
+    .filter(salaryMapSignatureOk);
+
+  function salaryFields(raw) {
+    const salary = parseSalary(raw.salaryDecodeFailed || raw.salaryDecodeConflict || raw.salaryDecodeMismatch ? '' : raw.salary);
+    const valid = salary.type !== 'unknown';
+    return {
+      salary: valid ? limitText(salary.decodedRaw, 120) : '',
+      salarySource: valid ? limitText(raw.salarySource || 'text', 120) : 'none',
+      salaryMinK: salary.minK,
+      salaryMaxK: salary.maxK,
+      salaryType: salary.type,
+      salarySourceUnit: salary.sourceUnit,
+      salaryMonths: salary.months,
+      annualMinWan: salary.annualMinWan,
+      annualMaxWan: salary.annualMaxWan,
+      salaryOriginalText: limitText(raw.salaryOriginalText || raw.salary, 120),
+      salaryHadPua: Boolean(raw.salaryHadPua || salary.hadPua || PUA_PATTERN.test(raw.salaryOriginalText || '')),
+      salaryFontMaps: validMapSignatures(raw.salaryFontMaps),
+      salaryDecodeFailed: !valid && Boolean(raw.salaryDecodeFailed || raw.salaryDecodeConflict || raw.salaryDecodeMismatch || clean(raw.salary)),
+      salaryDecodeConflict: Boolean(raw.salaryDecodeConflict || raw.salaryDecodeMismatch),
+      salaryDecodeMismatch: raw.salaryDecodeMismatch ? {
+        expected: limitText(raw.salaryDecodeMismatch.expected, 120),
+        actual: limitText(raw.salaryDecodeMismatch.actual, 120)
+      } : null
+    };
+  }
+
+  function mergeSalary(previousRaw, nextRaw) {
+    const previous = salaryFields(previousRaw);
+    const next = salaryFields(nextRaw);
+    const disagree = previous.salary && next.salary
+      && !sameSalary(parseSalary(previous.salary), parseSalary(next.salary));
+    const preferNext = next.salary
+      ? !previous.salary || (previous.salaryMonths == null && next.salaryMonths != null)
+      : !previous.salary && !previous.salaryDecodeFailed;
+    const preferred = preferNext ? next : previous;
+    const conflict = previous.salaryDecodeConflict || next.salaryDecodeConflict || Boolean(disagree);
+    const mismatch = previous.salaryDecodeMismatch || next.salaryDecodeMismatch
+      || (disagree ? { expected: previous.salary, actual: next.salary } : null);
+    return {
+      ...salaryFields({
+        ...preferred,
+        salaryDecodeConflict: conflict,
+        salaryDecodeMismatch: mismatch
+      }),
+      salaryOriginalText: [preferred, previous, next].find(item => PUA_PATTERN.test(item.salaryOriginalText))?.salaryOriginalText
+        || preferred.salaryOriginalText,
+      salaryHadPua: previous.salaryHadPua || next.salaryHadPua,
+      salaryFontMaps: validMapSignatures([...previous.salaryFontMaps, ...next.salaryFontMaps])
+    };
+  }
+
   function normalizeJob(raw = {}) {
-    const salaryText = raw.salary || raw.detailSalary || (raw.salarySource === 'rec_job_list_unavailable' ? '' : raw.rawText) || '';
-    const salary = parseSalary(salaryText, state.digitMap);
     const remote = detectRemote(raw);
     const relevance = scoreRelevance(raw);
     const flags = employmentFlags(raw);
@@ -263,18 +312,7 @@
       searchKeyword: searchMeta.searchKeyword,
       searchKeywords: searchMeta.searchKeywords,
       title: limitText(raw.title, 300),
-      salary: limitText(raw.salary || raw.detailSalary || salary.decodedRaw, 120),
-      salarySource: limitText(raw.salarySource === 'rec_job_list_unavailable' && raw.detailSalary
-        ? 'detail_salary' : raw.salarySource || (salary.hadPua ? 'puaDecoded' : 'text'), 120),
-      salaryMinK: salary.minK,
-      salaryMaxK: salary.maxK,
-      salaryType: salary.type,
-      salarySourceUnit: salary.sourceUnit,
-      salaryMonths: salary.months,
-      annualMinWan: salary.annualMinWan,
-      annualMaxWan: salary.annualMaxWan,
-      salaryHadPua: salary.hadPua || Number(raw.puaDecodedCount || 0) > 0,
-      salaryDecodedCount: salary.decodedCount,
+      ...salaryFields(raw),
       area: limitText(raw.area, 200),
       company: limitText(raw.company, 200),
       experience: limitText(raw.experience, 80),
@@ -367,9 +405,6 @@
       separator: null, maxItems: 20, maxItemLength: 80
     });
 
-    const previousSalaryValid = Number.isFinite(previous.salaryMinK);
-    const nextSalaryValid = Number.isFinite(next.salaryMinK);
-    const preferredSalary = nextSalaryValid || !previousSalaryValid ? next : previous;
     const descriptionRank = job => !job.description ? 0 : job.requirementReviewEligible
       ? (job.descriptionSelectorTrust === 'trusted' ? 4 : 3)
       : (job.descriptionSelectorTrust === 'trusted' ? 2 : 1);
@@ -392,15 +427,7 @@
       provinceName: searchProvinces[0] || next.provinceName || previous.provinceName || '',
       cityCode: searchCityCodes[0] || next.cityCode || previous.cityCode || '',
       cityOrder: Math.min(Number(previous.cityOrder ?? 9999), Number(next.cityOrder ?? 9999)),
-      salary: preferredSalary.salary,
-      salarySource: preferredSalary.salarySource,
-      salaryMinK: preferredSalary.salaryMinK,
-      salaryMaxK: preferredSalary.salaryMaxK,
-      salaryType: preferredSalary.salaryType,
-      salarySourceUnit: preferredSalary.salarySourceUnit,
-      salaryMonths: preferredSalary.salaryMonths,
-      annualMinWan: preferredSalary.annualMinWan,
-      annualMaxWan: preferredSalary.annualMaxWan,
+      ...mergeSalary(previous, next),
       remoteMatched: previous.remoteMatched || next.remoteMatched,
       recruiterActive: next.recruiterActive || previous.recruiterActive,
       detailAttempted: previous.detailAttempted || next.detailAttempted,
@@ -425,6 +452,14 @@
       hitCount: Math.min(1000000, Number(previous.hitCount || 1) + Number(next.hitCount || 1))
     };
     return normalizeJob(merged);
+  }
+
+  function reconcileJobSalaries(jobs) {
+    const byUrl = new Map();
+    for (const job of jobs) {
+      if (job.url) byUrl.set(job.url, mergeSalary(byUrl.get(job.url) || {}, job));
+    }
+    return jobs.map(job => job.url ? { ...job, ...byUrl.get(job.url) } : job);
   }
 
   function dedupe(jobs, preserveScope = false) {
@@ -454,7 +489,7 @@
 
   function classify(jobRaw, config, phase = 'final') {
     const job = normalizeJob(jobRaw);
-    const salary = parseSalary(job.salary, state.digitMap);
+    const salary = parseSalary(job.salary);
     const remote = detectRemote(job);
     const flags = job.employmentFlags || employmentFlags(job);
     const recruiterActivityMaxDays = Math.max(0, Number(config.recruiterActivityMaxDays || 0));
@@ -462,10 +497,10 @@
     const recruiterActivityUnverified = activityUnverified(recruiterActivity);
     job.recruiterActivityUnverified = recruiterActivityUnverified;
 
-    if (!['monthlyK', 'annualWan'].includes(salary.type) || salary.minK == null) {
+    if (phase !== 'salary-detail' && (!['monthlyK', 'annualWan'].includes(salary.type) || salary.minK == null)) {
       return { keep: false, pendingDetail: false, reason: '薪资无法解析', job, salary, remote };
     }
-    if (!salaryPasses(salary, config)) {
+    if (phase !== 'salary-detail' && !salaryPasses(salary, config)) {
       return { keep: false, pendingDetail: false, reason: '薪资低于阈值', job, salary, remote };
     }
     if (Number(config.minRelevanceScore || 0) > job.relevanceScore) {
@@ -488,7 +523,7 @@
 
     // 全国范围仍需卡片或正文证据；活跃度未核实不单独占用详情名额。
     if (isRemoteJob(job) && config.remotePolicy === 'cardOrDetail' && !remote.matched && remote.status !== 'rejected'
-      && phase === 'initial' && config.detailMode !== 'off') {
+      && (phase === 'initial' || phase === 'salary-detail') && config.detailMode !== 'off') {
       return {
         keep: false,
         pendingDetail: true,
@@ -620,9 +655,10 @@
   }
 
   function detailCoverage() {
-    const { plannedAccepted, plannedRemoteCandidates, attempted, stopReason } = state.detailStats;
+    const { plannedAccepted, plannedRemoteCandidates, plannedSalaryChecks, attempted, stopReason } = state.detailStats;
     return {
-      detailTargetsUnattempted: plannedAccepted + plannedRemoteCandidates - attempted,
+      detailTargetsPlannedSalaryChecks: plannedSalaryChecks,
+      detailTargetsUnattempted: plannedAccepted + plannedRemoteCandidates + plannedSalaryChecks - attempted,
       detailStopReason: stopReason
     };
   }
@@ -641,7 +677,7 @@
         remoteConfirmed: finalJobs.filter(job => job.remoteMatched).length,
         recruiterActivityKnown: finalJobs.filter(job => job.recruiterActivityStatus === 'known').length,
         recruiterActivityUnknown: finalJobs.filter(job => job.recruiterActivityStatus !== 'known').length,
-        puaSalaryDecoded: candidates.filter(job => job.salaryHadPua && job.salaryMinK != null).length,
+        puaSalaryDecoded: candidates.filter(job => job.salaryFontMaps?.length && job.salaryMinK != null).length,
         detailTargetsPlannedAccepted: state.detailStats.plannedAccepted,
         detailTargetsPlannedRemoteCandidates: state.detailStats.plannedRemoteCandidates,
         detailTargetsDeferredAccepted: state.detailStats.deferredAccepted,
@@ -724,11 +760,18 @@
     };
   }
 
-  function serializeDigitMap(map) {
-    return Object.fromEntries(Object.entries(map).map(([char, digit]) => [
-      `U+${char.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`,
-      digit
-    ]));
+  function salaryDiagnostics(observations, candidates) {
+    const maps = new Set(observations.flatMap(job => job.salaryFontMaps || []));
+    return {
+      digitMapBijectionOk: [...maps].every(salaryMapSignatureOk),
+      salaryVerifiedFontMapCount: [...maps].filter(salaryMapSignatureOk).length,
+      salaryDecodeFailedCount: candidates.filter(job => job.salaryDecodeFailed).length,
+      salaryDecodeMismatchSamples: candidates.filter(job => job.salaryDecodeMismatch).slice(0, 10).map(job => ({
+        title: job.title,
+        pua: PUA_PATTERN.test(job.salaryOriginalText) ? job.salaryOriginalText : '',
+        ...job.salaryDecodeMismatch
+      }))
+    };
   }
 
   function buildEvidenceCoverage(classified, finalJobs, config) {
@@ -773,7 +816,7 @@
       searchUrlTemplate: SEARCH_URL_TEMPLATE,
       searchPageLimit: state.searchPageLimit,
       searchStopReason: state.searchStopReason,
-      learnedDigitMap: serializeDigitMap(state.digitMap),
+      ...salaryDiagnostics([...rawJobs, ...uniqueJobs], uniqueJobs),
       counts: {
         rawCards: rawJobs.length,
         uniqueCardsBeforeFilter: uniqueJobs.length,
@@ -783,9 +826,9 @@
         totalMergedHits: uniqueJobs.reduce((sum, job) => sum + Number(job.hitCount || 1), 0),
         maxHitCount: uniqueJobs.reduce((max, job) => Math.max(max, Number(job.hitCount || 1)), 0),
         repeatedJobs: uniqueJobs.filter(job => Number(job.hitCount || 1) > 1).length,
-        cardsWithPua: uniqueJobs.filter(job => job.salaryHadPua || /[\uE000-\uF8FF]/.test(job.originalRawText || '')).length,
+        cardsWithPua: uniqueJobs.filter(job => job.salaryHadPua || PUA_PATTERN.test(job.originalRawText || '')).length,
         salaryParsed: classified.filter(item => item.salary.minK != null).length,
-        salaryDecodedFromPua: classified.filter(item => item.salary.minK != null && item.job.salaryHadPua).length,
+        salaryDecodedFromPua: classified.filter(item => item.salary.minK != null && item.job.salaryFontMaps.length).length,
         salaryPassed: classified.filter(item => item.salary.minK != null && salaryPasses(item.salary, config)).length,
         remoteConfirmed: finalJobs.filter(job => job.remoteMatched).length,
         candidateRemoteConfirmed: classified.filter(item => item.remote.matched).length,
@@ -990,7 +1033,7 @@
       while (!finished && !state.aborted) {
         await delay(5_000);
         if (finished || state.aborted) break;
-        const result = await sendToJobTab({ type, meta, digitMap: state.digitMap }, 1).catch(() => null);
+        const result = await sendToJobTab({ type, meta }, 1).catch(() => null);
         if (finished || state.aborted) break;
         if (!result || result.blocked || result.error) continue;
         const ready = type === 'SCRAPE_DETAIL'
@@ -1191,7 +1234,7 @@
           await delay(1_300);
           if (state.aborted) throw new Error('用户已停止任务');
           failureStage = 'message_failed';
-          result = await sendToJobTab({ type: 'SCRAPE_PAGE', meta, digitMap: state.digitMap });
+          result = await sendToJobTab({ type: 'SCRAPE_PAGE', meta });
           if (result?.blocked) result = await waitForVerification(meta, 'SCRAPE_PAGE');
         } catch (error) {
           if (state.aborted || result?.blocked) interruption = error;
@@ -1204,7 +1247,6 @@
         // Skip only this search's follow-up pages so one keyword cannot trip the batch cutoff by itself.
         const skippedAfterUnreadFirstPage = pageNo === 1 && outcome.status === 'unready'
           && outcome.issue === 'search_shell_without_results' ? pagesPerQuery - 1 : 0;
-        if (jobs.length) mergeDigitMap(result?.digitMap);
         state.jobs.push(...jobs);
         const extraction = jobs.length ? result?.extraction || {} : {};
         state.pageStats.push({
@@ -1302,7 +1344,8 @@
       ? Math.min(REMOTE_DETAIL_QUOTA, pendingRemote.length, Math.max(1, Math.floor(limit / 4)))
       : 0;
     const picked = accepted.slice(0, limit - remoteReserve);
-    return [...picked, ...pendingRemote.slice(0, limit - picked.length)];
+    const prioritized = [...picked, ...pendingRemote.slice(0, limit - picked.length)];
+    return [...prioritized, ...uniqueTargets.filter(target => target.salaryCheck).slice(0, limit - prioritized.length)];
   }
 
   function planDetailTargets(uniqueJobs, config) {
@@ -1312,13 +1355,16 @@
     for (const rawJob of uniqueJobs) {
       const initialClass = classify(rawJob, config, 'initial');
       const job = initialClass.job;
-      if (!job.url || !(initialClass.pendingDetail || (config.detailMode === 'matched' && initialClass.keep))) continue;
-      const priority = detailPriority(job, initialClass);
+      if (!job.url) continue;
+      const salaryCheckClass = config.detailMode === 'matched' && job.salaryDecodeFailed && !job.salaryDecodeConflict
+        ? classify(job, config, 'salary-detail') : null;
+      const salaryCheck = Boolean(salaryCheckClass?.keep || salaryCheckClass?.pendingDetail);
+      const bucket = initialClass.keep && config.detailMode === 'matched' ? 3 : initialClass.pendingDetail ? 2 : salaryCheck ? 1 : 0;
+      if (!bucket) continue;
+      const priority = detailPriority(job, salaryCheck ? salaryCheckClass : initialClass);
       const previous = byUrl.get(job.url);
-      // A shared URL supplies both scopes, so charge it to the accepted bucket.
-      if (!previous || (initialClass.keep && !previous.initialClass.keep)
-        || (initialClass.keep === previous.initialClass.keep && priority > previous.priority)) {
-        byUrl.set(job.url, { job, initialClass, priority });
+      if (!previous || bucket > previous.bucket || (bucket === previous.bucket && priority > previous.priority)) {
+        byUrl.set(job.url, { job, initialClass, priority, bucket, salaryCheck });
       }
     }
     const uniqueTargets = [...byUrl.values()].sort((a, b) => b.priority - a.priority);
@@ -1334,7 +1380,8 @@
     if (config.detailMode === 'off') return uniqueJobs;
     const { targets, deferredAccepted } = planDetailTargets(uniqueJobs, config);
     state.detailStats.plannedAccepted = targets.filter(target => target.initialClass.keep).length;
-    state.detailStats.plannedRemoteCandidates = targets.length - state.detailStats.plannedAccepted;
+    state.detailStats.plannedRemoteCandidates = targets.filter(target => target.initialClass.pendingDetail).length;
+    state.detailStats.plannedSalaryChecks = targets.filter(target => target.salaryCheck).length;
     state.detailStats.deferredAccepted = deferredAccepted;
 
     if (!targets.length) {
@@ -1347,7 +1394,7 @@
       return uniqueJobs;
     }
 
-    log(`开始详情补采：${targets.length} 条。已通过岗位 ${state.detailStats.plannedAccepted} 条，全国远程候选 ${state.detailStats.plannedRemoteCandidates} 条。活跃度未核实不单独占用额度。`);
+    log(`开始详情补采：${targets.length} 条。已通过岗位 ${state.detailStats.plannedAccepted} 条，全国远程候选 ${state.detailStats.plannedRemoteCandidates} 条，薪资待核实 ${state.detailStats.plannedSalaryChecks} 条。活跃度未核实不单独占用额度。`);
     const detailsByUrl = new Map();
     let index = 0;
     for (const { job } of targets) {
@@ -1359,7 +1406,7 @@
         await waitForTabComplete(state.jobTabId, job.url);
         await delay(1_100);
         const meta = { url: job.url, title: job.title, scope: job.scope };
-        let detail = await sendToJobTab({ type: 'SCRAPE_DETAIL', meta, digitMap: state.digitMap });
+        let detail = await sendToJobTab({ type: 'SCRAPE_DETAIL', meta });
         if (detail?.blocked) {
           state.detailStats.blocked += 1;
           detail = await waitForVerification(meta, 'SCRAPE_DETAIL');
@@ -1370,7 +1417,7 @@
           detailAttempted: true,
           detailSucceeded: true,
           company: detail.url === job.url ? detail.company || '' : '',
-          detailSalary: detail.salary || '',
+          ...(detail.url === job.url ? salaryFields(detail) : {}),
           description: detail.description || '',
           descriptionSource: detail.descriptionSource || '',
           descriptionSelectorTrust: detail.descriptionSelectorTrust || '',
@@ -1381,8 +1428,7 @@
           detailCollectedAt: detail.collectedAt || new Date().toISOString(),
           publishedAt: detail.publishedAt || '',
           recruiterActive: detail.recruiterActive || '',
-          skills: detail.skills || [],
-          puaDecodedCount: Number(job.puaDecodedCount || 0) + Number(detail.puaDecodedCount || 0)
+          skills: detail.skills || []
         });
         state.detailStats.succeeded += 1;
         const remote = detectRemote(detail);
@@ -1416,7 +1462,7 @@
     return uniqueJobs.map(job => {
       const detail = detailsByUrl.get(job.url);
       return detail ? normalizeJob({
-        ...job, ...detail, company: job.company || detail.company, recruiterActive: detail.recruiterActive || job.recruiterActive
+        ...job, ...detail, ...mergeSalary(job, detail), company: job.company || detail.company, recruiterActive: detail.recruiterActive || job.recruiterActive
       }) : job;
     });
   }
@@ -1442,6 +1488,7 @@
   function renderDiagnostics(diagnostics) {
     const c = diagnostics.counts;
     log(`过滤诊断：原始 ${c.rawCards}，按范围去重 ${c.uniqueCardsBeforeFilter}，薪资可解析 ${c.salaryParsed}，其中字体解码 ${c.salaryDecodedFromPua}，最终 ${c.finalAfterCrossScopeDedupe}。`);
+    log(`薪资未核实 ${diagnostics.salaryDecodeFailedCount} 条，未参与筛选；验证通过的字体映射 ${diagnostics.salaryVerifiedFontMapCount} 套。`);
     const { distinctIdentifiedJobs, salary, remote } = diagnostics.evidenceCoverage;
     log(`按职位链接跨范围去重：${distinctIdentifiedJobs} 个候选。薪资低于门槛 ${salary.belowThreshold}，面议 ${salary.negotiable}，按天/次 ${salary.daily}，按小时 ${salary.hourly}，未知 ${salary.unknown}（按范围候选计）。`);
     log(`远程范围候选：已确认 ${remote.confirmed}，未补采 ${remote.notAttempted}，详情失败 ${remote.detailFailed}，已查但无证据 ${remote.checkedWithoutEvidence}，明确不支持 ${remote.explicitlyUnsupported}。`);
@@ -1471,7 +1518,7 @@
     if (dominant) {
       const hints = {
         薪资低于阈值: '可下调“月薪下限”或用“上限达标”薪资模式。',
-        '薪资无法解析': '面议和按天结算的岗位不参与比较，属预期行为。',
+        '薪资无法解析': '未核实薪资、面议和按天结算的岗位不参与月薪比较；可查看诊断或在详情页核对。',
         '岗位相关度低于阈值': '可下调“岗位与搜索词最低匹配分”，或换更贴近岗位名的搜索词。',
         '招聘者超过': '可把“招聘者最近多久活跃”改成不限制，扩大召回。',
         '未识别远程标记': '“全国远程”是用“关键词 + 远程”搜的，命中要求卡片或详情里出现远程证据；不需要远程可以关掉它。',
@@ -1489,7 +1536,10 @@
 
     await collectSearchPages(state.config);
     const uniqueScopedBeforeDetail = dedupe(state.jobs, true);
-    const uniqueScopedJobs = await enrichDetails(uniqueScopedBeforeDetail, state.config);
+    const enriched = await enrichDetails(uniqueScopedBeforeDetail, state.config);
+    // All sightings of the same job share verified pay evidence before final
+    // classification; otherwise one scope could hide a disagreement in another.
+    const uniqueScopedJobs = reconcileJobSalaries(enriched);
     const classified = uniqueScopedJobs.map(job => classify(job, state.config, 'final'));
     const keptBeforeDedupe = classified.filter(item => item.keep).map(item => normalizeJob({
       ...item.job,
@@ -1596,6 +1646,8 @@
     recordSearchPage,
     buildSearchCoverage,
     buildEvidenceCoverage,
+    salaryDiagnostics,
+    reconcileJobSalaries,
     collectSearchPages,
     run,
     remoteQueryFor,
@@ -1660,7 +1712,7 @@
         rawCardsCollected: state.jobs.length,
         completedPages: state.pageStats.length
       },
-      learnedDigitMap: serializeDigitMap(state.digitMap),
+      ...salaryDiagnostics(state.jobs, state.jobs),
       pageStats: state.pageStats,
       rawJobs: state.jobs
     };

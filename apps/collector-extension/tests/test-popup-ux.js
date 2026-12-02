@@ -59,19 +59,30 @@ function popup(lastConfig) {
   return { get, writes, tabs, ready: new Promise(resolve => setImmediate(resolve)) };
 }
 
-test('default remains 19 keywords; explicit append updates the estimate without saving or running', async () => {
+const productKeywords = [
+  'AI 产品经理', '人工智能产品经理', 'AI 应用产品经理',
+  'AI Agent 产品经理', '智能体产品经理', '大模型产品经理', 'AI 平台产品经理', 'AIGC 产品经理',
+  'AI 策略产品经理', 'AI 数据产品经理', 'AI 产品专家', '智能客服产品经理', 'AI 硬件产品经理', 'AI 座舱产品经理'
+];
+
+test('fresh install keeps all 19 original terms and adds product roles; exploration remains optional', async () => {
   assert.match(html, /id="appendExplorationKeywords" type="button"/);
   const p = popup();
   await p.ready;
   const field = p.get('keywords');
   const before = field.value;
-  assert.strictEqual(before.split('\n').length, 19);
-  assert.ok(before.includes('AI Product Engineer'));
-  assert.match(p.get('taskEstimate').textContent, /最多 76 页/);
+  assert.deepStrictEqual(before.split('\n'), [
+    'AI 应用开发工程师', 'AI 应用开发', 'AI Agent 工程师', '智能体开发工程师', '大模型应用开发工程师',
+    'LLM 应用开发', 'AI 产品工程师', 'AI Product Engineer', 'FDE', '前线部署工程师',
+    'AI 前线部署工程师', 'AI 交付工程师', 'AI 实施工程师', 'AI 解决方案工程师', '大模型 解决方案工程师',
+    'Agent 开发', '多智能体', 'RAG 开发工程师', 'AI 研发工程师',
+    ...productKeywords
+  ]);
+  assert.match(p.get('taskEstimate').textContent, /最多 132 页/);
   p.get('appendExplorationKeywords').click();
   const after = field.value;
   assert.strictEqual(after, before + '\nAI 应用工程师\n大模型工程师\nAI Agent 开发\nAI 技术方案工程师');
-  assert.match(p.get('taskEstimate').textContent, /最多 92 页/);
+  assert.match(p.get('taskEstimate').textContent, /最多 148 页/);
   p.get('appendExplorationKeywords').click();
   assert.strictEqual(field.value, after);
   assert.match(p.get('keywordAppendStatus').textContent, /已全部/);
@@ -79,12 +90,24 @@ test('default remains 19 keywords; explicit append updates the estimate without 
   assert.deepStrictEqual(p.tabs, []);
 });
 
-test('saved and edited terms stay in order; only starting the run saves the appended form', async () => {
-  const saved = { keywords: ['自定义词', 'ＡＩ　ＡＧＥＮＴ 开发'], minSalaryK: 16, pagesPerQuery: 1 };
+test('upgrade fills missing product terms without rewriting existing terms or settings', async () => {
+  const saved = {
+    version: '1.6.6',
+    keywords: ['自定义词', 'ＡＩ　ＡＧＥＮＴ 开发', 'ａｉ产品经理', 'AI　AGent产品经理', 'ａｉ应用 开发'],
+    selectedCities: [{ name: '上海', code: '101020100' }], scopes: { remote: false },
+    minSalaryK: 16, pagesPerQuery: 1, detailMode: 'off'
+  };
   const p = popup(saved);
   await p.ready;
   const field = p.get('keywords');
-  assert.strictEqual(field.value, saved.keywords.join('\n'));
+  const added = productKeywords.filter(word => !['AI 产品经理', 'AI Agent 产品经理'].includes(word));
+  assert.deepStrictEqual(field.value.split('\n'), [...saved.keywords, ...added]);
+  assert.match(p.get('keywordAppendStatus').textContent, /已补齐 12 个 AI 产品搜索词/);
+  assert.match(p.get('taskEstimate').textContent, /最多 17 页/);
+  assert.deepStrictEqual(p.writes, []);
+  assert.deepStrictEqual(p.tabs, []);
+
+  field.value = field.value.split('\n').filter(word => word !== 'AI 座舱产品经理').join('\n');
   field.value += '\n临时编辑\n';
   field.input();
   const edited = field.value;
@@ -93,10 +116,32 @@ test('saved and edited terms stay in order; only starting the run saves the appe
   assert.deepStrictEqual(p.writes, []);
   await p.get('start').click();
   assert.strictEqual(p.writes.length, 1);
-  assert.strictEqual(Array.from(p.writes[0].lastConfig.keywords).join('\n'), field.value);
-  assert.strictEqual(p.writes[0].lastConfig.minSalaryK, 16);
-  assert.strictEqual(p.writes[0].lastConfig.pagesPerQuery, 1);
+  const {lastConfig, pendingConfig} = p.writes[0];
+  assert.strictEqual(Array.from(lastConfig.keywords).join('\n'), field.value);
+  assert.strictEqual(Array.from(pendingConfig.keywords).join('\n'), field.value);
+  assert.strictEqual(lastConfig.version, '1.6.8');
+  assert.strictEqual(lastConfig.minSalaryK, 16);
+  assert.strictEqual(lastConfig.pagesPerQuery, 1);
+  assert.strictEqual(lastConfig.detailMode, 'off');
+  assert.strictEqual(lastConfig.selectedCities[0].name, '上海');
+  assert.strictEqual(lastConfig.scopes.remote, false);
+  assert.ok(!Object.hasOwn(pendingConfig, 'aiProductKeywordsApplied'));
   assert.strictEqual(p.tabs.length, 1);
+
+  const reopened = popup(lastConfig);
+  await reopened.ready;
+  assert.strictEqual(reopened.get('keywords').value, field.value);
+  assert.deepStrictEqual(reopened.writes, []);
+  assert.deepStrictEqual(reopened.tabs, []);
+});
+
+test('an old list that already contains all product terms is left as-is', async () => {
+  const keywords = ['旧词', ...productKeywords].reverse();
+  const p = popup({keywords});
+  await p.ready;
+  assert.strictEqual(p.get('keywords').value, keywords.join('\n'));
+  assert.strictEqual(p.get('keywordAppendStatus').textContent, '');
+  assert.deepStrictEqual(p.writes, []);
 });
 
 console.log('Popup UX copy and guidance tests passed.');

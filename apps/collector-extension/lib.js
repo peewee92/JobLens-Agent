@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '1.6.6';
+  const VERSION = '1.6.8';
   const MAX_CAPTURED_DESCRIPTION_CHARS = 30_000;
 
   function currentBossJobUrl(value) {
@@ -124,66 +124,25 @@
     };
   }
 
-  function normalizeDigitMap(input = {}) {
-    const map = {};
-    for (let digit = 0; digit <= 9; digit += 1) {
-      map[String.fromCodePoint(PUA_ZERO + digit)] = String(digit);
-    }
-    for (const [key, value] of Object.entries(input || {})) {
-      if (/^\d$/.test(String(value))) map[key] = String(value);
-    }
-    return map;
+  // Existing formatting for non-salary text (e.g. numbered JD paragraphs).
+  // Salary parsing must instead go through parseSalary and a verified map.
+  function decodeBossTextWithNormalizer(value, normalizer) {
+    return { text: normalizer(String(value ?? '').replace(/[\uE031-\uE03A\uFF10-\uFF19]/g, char => {
+      const point = char.codePointAt(0);
+      return String(point - (point <= PUA_NINE ? PUA_ZERO : 0xFF10));
+    })) };
   }
 
-  function decodeBossTextWithNormalizer(value, customMap = {}, normalizer = clean) {
-    const text = String(value ?? '');
-    const digitMap = normalizeDigitMap(customMap);
-    let output = '';
-    let decodedCount = 0;
-    const unknownPua = new Set();
-
-    for (const char of text) {
-      if (Object.prototype.hasOwnProperty.call(digitMap, char)) {
-        output += digitMap[char];
-        decodedCount += 1;
-        continue;
-      }
-
-      const codePoint = char.codePointAt(0);
-      if (codePoint >= PUA_ZERO && codePoint <= PUA_NINE) {
-        output += String(codePoint - PUA_ZERO);
-        decodedCount += 1;
-        continue;
-      }
-
-      if (codePoint >= 0xFF10 && codePoint <= 0xFF19) {
-        output += String(codePoint - 0xFF10);
-        decodedCount += 1;
-        continue;
-      }
-
-      if (codePoint >= 0xE000 && codePoint <= 0xF8FF) unknownPua.add(char);
-      output += char;
-    }
-
-    return {
-      text: normalizer(output),
-      decodedCount,
-      hadPua: /[\uE000-\uF8FF]/.test(text),
-      unknownPua: [...unknownPua]
-    };
+  function decodeBossText(value) {
+    return decodeBossTextWithNormalizer(value, clean);
   }
 
-  function decodeBossText(value, customMap = {}) {
-    return decodeBossTextWithNormalizer(value, customMap, clean);
+  function decodeBossMultilineText(value) {
+    return decodeBossTextWithNormalizer(value, cleanMultiline);
   }
 
-  function decodeBossMultilineText(value, customMap = {}) {
-    return decodeBossTextWithNormalizer(value, customMap, cleanMultiline);
-  }
-
-  function normalizeText(value, customMap = {}) {
-    return decodeBossText(value, customMap).text
+  function normalizeText(value) {
+    return decodeBossText(value).text
       .replace(/[Ｋｋ]/g, 'K')
       .replace(/[－—–~～至]/g, '-')
       .replace(/[，,]/g, '')
@@ -204,8 +163,8 @@
     /面议|薪资面谈|薪资详谈/
   ];
 
-  function findSalaryInText(value = '', customMap = {}) {
-    const normalized = normalizeText(value, customMap);
+  function findSalaryInText(value = '') {
+    const normalized = normalizeText(value);
     for (const pattern of SALARY_PATTERNS) {
       const match = normalized.match(pattern);
       if (match) return clean(match[0]);
@@ -217,158 +176,118 @@
     return Math.round(Number(value) * 100) / 100;
   }
 
-  function parseSalary(value = '', customMap = {}) {
-    const decoded = decodeBossText(value, customMap);
+  const PUA_PATTERN = /[\uE000-\uF8FF\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]/u;
+  const PUA_DIGITS = Array.from({ length: 10 }, (_, i) => String.fromCodePoint(PUA_ZERO + i)).join('');
+
+  function isSalaryDigitMap(map) {
+    return !!map && Object.keys(map).length === 10
+      && new Set([...PUA_DIGITS].map(char => map[char])).size === 10
+      && [...PUA_DIGITS].every(char => typeof map[char] === 'string' && /^[0-9]$/.test(map[char]));
+  }
+
+  const amount = '(?:0|[1-9]\\d*)(?:\\.\\d+)?';
+  const salaryFormats = [
+    [new RegExp(`^(${amount})K?-(${amount})K$`, 'i'), 'monthlyK', 'K/月', 1],
+    [new RegExp(`^(${amount})K(?:以上|起|\\+)$`, 'i'), 'monthlyK', 'K/月', 1, 'open'],
+    [new RegExp(`^(${amount})K$`, 'i'), 'monthlyK', 'K/月', 1, 'fixed'],
+    [new RegExp(`^(${amount})-(${amount})万/(?:月|个月)$`), 'monthlyK', '万/月', 10],
+    [new RegExp(`^(${amount})-(${amount})千/(?:月|个月)$`), 'monthlyK', '千/月', 1],
+    [new RegExp(`^(${amount})-(${amount})元/(?:月|个月)$`), 'monthlyK', '元/月', .001],
+    [new RegExp(`^(${amount})-(${amount})万/(?:年|每年)$`), 'annualWan', '万/年', 10 / 12],
+    [new RegExp(`^年薪(${amount})-(${amount})万(?:/(?:年|每年))?$`), 'annualWan', '万/年', 10 / 12]
+  ];
+
+  // Salary is a complete token from a scoped DOM source, not a substring of a card or JD.
+  function parseSalary(value = '', digitMap) {
     const raw = clean(value);
-    const normalized = normalizeText(decoded.text, customMap).replace(/\s+/g, '');
+    const hadPua = PUA_PATTERN.test(raw);
+    const mapVerified = hadPua && isSalaryDigitMap(digitMap);
+    const decodedRaw = mapVerified ? [...raw].map(char => digitMap[char] ?? char).join('') : raw;
+    const unknownPua = [...new Set([...decodedRaw].filter(char => PUA_PATTERN.test(char)))];
+    const decodedCount = mapVerified ? [...raw].filter(char => Object.hasOwn(digitMap, char)).length : 0;
+    const normalized = decodedRaw.replace(/[０-９Ｋｋ．＋＊]/g, char => char.normalize('NFKC'))
+      .replace(/(?<![\d,，.])\d{1,3}(?:[,，]\d{3})+(?![\d,，])/g, amount => amount.replace(/[,，]/g, ''))
+      .replace(/[－—–~～至]/g, '-').replace(/\s+/g, '');
     const base = {
-      raw,
-      decodedRaw: decoded.text,
-      normalized,
-      decodedCount: decoded.decodedCount,
-      hadPua: decoded.hadPua,
-      unknownPua: decoded.unknownPua,
-      type: 'unknown',
-      minK: null,
-      maxK: null,
-      months: null,
-      sourceUnit: '',
-      annualMinWan: null,
-      annualMaxWan: null
+      raw, decodedRaw, normalized, decodedCount, hadPua, unknownPua,
+      type: 'unknown', minK: null, maxK: null, months: null, sourceUnit: '',
+      annualMinWan: null, annualMaxWan: null
     };
+    if (!normalized || raw.length > 120 || unknownPua.length) return base;
+    if (/^(面议|薪资面谈|薪资详谈)$/.test(normalized)) return { ...base, type: 'negotiable' };
+    if (/^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?元(?:\/(?:天|日|次)|每天)$/.test(normalized)) return { ...base, type: 'daily' };
+    if (/^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?元\/(?:时|小时)$/.test(normalized)) return { ...base, type: 'hourly' };
 
-    if (!normalized) return base;
-    if (/面议|薪资面谈|薪资详谈/.test(normalized)) return { ...base, type: 'negotiable' };
-    if (/元\/(天|日)|元每天|元\/次/.test(normalized)) return { ...base, type: 'daily' };
-    if (/元\/(时|小时)/.test(normalized)) return { ...base, type: 'hourly' };
-
-    const monthCount = Number((normalized.match(/[·x×*](\d{1,2})薪/i) || [])[1]) || null;
-    let minK = null;
-    let maxK = null;
-    let type = 'unknown';
-    let sourceUnit = '';
-
-    let match = normalized.match(/(\d+(?:\.\d+)?)K-(\d+(?:\.\d+)?)K/i)
-      || normalized.match(/(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)K/i);
-    if (match) {
-      minK = Number(match[1]);
-      maxK = Number(match[2]);
-      type = 'monthlyK';
-      sourceUnit = 'K/月';
+    const monthMatch = normalized.match(/[·x×*](\d{1,2})薪$/i);
+    const months = monthMatch ? Number(monthMatch[1]) : null;
+    if (months !== null && (months < 12 || months > 30)) return base;
+    const salary = monthMatch ? normalized.slice(0, monthMatch.index) : normalized;
+    for (const [pattern, type, sourceUnit, scale, shape] of salaryFormats) {
+      const match = salary.match(pattern);
+      if (!match) continue;
+      const min = Number(match[1]) * scale;
+      const max = shape === 'open' ? null : shape === 'fixed' ? min : Number(match[2]) * scale;
+      if (!Number.isFinite(min) || min < 1 || min > 150
+          || (max !== null && (!Number.isFinite(max) || max < min || max > 150))) return base;
+      const minK = round2(min);
+      const maxK = max === null ? null : round2(max);
+      return {
+        ...base, type, minK, maxK, months, sourceUnit,
+        annualMinWan: round2(minK * (months ?? 12) / 10),
+        annualMaxWan: maxK === null ? null : round2(maxK * (months ?? 12) / 10)
+      };
     }
-
-    if (minK == null) {
-      match = normalized.match(/(\d+(?:\.\d+)?)K(?:以上|起|\+)/i);
-      if (match) {
-        minK = Number(match[1]);
-        maxK = null;
-        type = 'monthlyK';
-        sourceUnit = 'K/月';
-      }
-    }
-
-    if (minK == null) {
-      match = normalized.match(/(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)万\/(?:月|个月)/i);
-      if (match) {
-        minK = round2(Number(match[1]) * 10);
-        maxK = round2(Number(match[2]) * 10);
-        type = 'monthlyK';
-        sourceUnit = '万/月';
-      }
-    }
-
-    if (minK == null) {
-      match = normalized.match(/(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)千\/(?:月|个月)/i);
-      if (match) {
-        minK = Number(match[1]);
-        maxK = Number(match[2]);
-        type = 'monthlyK';
-        sourceUnit = '千/月';
-      }
-    }
-
-    if (minK == null) {
-      match = normalized.match(/(\d{4,6})-(\d{4,6})元\/(?:月|个月)/i);
-      if (match) {
-        minK = round2(Number(match[1]) / 1000);
-        maxK = round2(Number(match[2]) / 1000);
-        type = 'monthlyK';
-        sourceUnit = '元/月';
-      }
-    }
-
-    if (minK == null) {
-      match = normalized.match(/(?:年薪)?(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)万\/(?:年|每年)|(?:年薪)(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)万/i);
-      if (match) {
-        const minWan = Number(match[1] ?? match[3]);
-        const maxWan = Number(match[2] ?? match[4]);
-        minK = round2(minWan * 10 / 12);
-        maxK = round2(maxWan * 10 / 12);
-        type = 'annualWan';
-        sourceUnit = '万/年';
-      }
-    }
-
-    if (minK == null) {
-      match = normalized.match(/(\d+(?:\.\d+)?)K/i);
-      if (match) {
-        minK = Number(match[1]);
-        maxK = minK;
-        type = 'monthlyK';
-        sourceUnit = 'K/月';
-      }
-    }
-
-    if (minK == null) return base;
-
-    const annualMonths = monthCount || 12;
-    return {
-      ...base,
-      type,
-      minK,
-      maxK,
-      months: monthCount,
-      sourceUnit,
-      annualMinWan: round2(minK * annualMonths / 10),
-      annualMaxWan: maxK == null ? null : round2(maxK * annualMonths / 10)
-    };
+    return base;
   }
 
-  function extractPuaSalaryToken(value = '') {
-    const text = String(value || '').replace(/[－—–~～至]/g, '-');
-    const patterns = [
-      /[\uE000-\uF8FF]+\s*-\s*[\uE000-\uF8FF]+\s*K(?:\s*[·x×*]\s*[\uE000-\uF8FF]+\s*薪)?/i,
-      /[\uE000-\uF8FF]+\s*K/i,
-      /[\uE000-\uF8FF]+\s*-\s*[\uE000-\uF8FF]+\s*元\s*\/\s*(?:天|日|月|时|小时)/i
+  function sameSalary(a, b) {
+    return a.type === b.type && a.minK === b.minK && a.maxK === b.maxK
+      && (a.months === b.months || a.months == null || b.months == null)
+      && (a.minK !== null || a.normalized === b.normalized);
+  }
+
+  function resolveSalaryEvidence(primary = [], { title = '', tags = [] } = {}) {
+    const titleText = String(title);
+    const explicitTitle = [...titleText.matchAll(/[(（]([^()（）]+)[)）]|[|｜丨/／]\s*([^|｜丨/／()（）]+)$|(?:薪资|月薪)\s*[:：]\s*([^；;]+)$/g)]
+      .flatMap(match => (match[1] ?? match[2] ?? `薪资：${match[3]}`).split(/[|｜丨]/));
+    const secondary = [
+      ...explicitTitle.map(text => ({ source: 'title', text })),
+      ...tags.map(text => ({ source: 'tag', text }))
     ];
-    for (const pattern of patterns) {
-      const match = text.match(pattern);
-      if (match) return match[0];
+    const parse = item => ({ ...item, parsed: parseSalary(item.text, item.digitMap) });
+    const candidates = primary.filter(item => clean(item.text)).map(parse);
+    const marked = secondary.map(item => {
+      const text = clean(item.text);
+      const label = /^(?:薪资|月薪)[：:]\s*/;
+      return { source: item.source, explicit: label.test(text), text: text.replace(label, '') };
+    }).filter(item => !PUA_PATTERN.test(item.text)).map(parse).filter(item => item.parsed.minK !== null
+      && (item.explicit || item.parsed.maxK !== item.parsed.minK));
+    const encoded = candidates.find(item => item.parsed.hadPua);
+    const verified = candidates.filter(item => item.parsed.type !== 'unknown');
+    // A dedicated plaintext field outranks title/label hints; otherwise compare verified
+    // visible salary against explicitly stated hints from the same job.
+    const dedicatedPlain = verified.filter(item => !item.parsed.hadPua);
+    const trusted = dedicatedPlain.length ? [...dedicatedPlain, ...verified.filter(item => item.parsed.hadPua)] : [...verified, ...marked];
+    const chosen = trusted.reduce((best, item) => !best || (best.parsed.months == null && item.parsed.months != null) ? item : best, null);
+    const conflict = chosen && trusted.find(item => !sameSalary(item.parsed, chosen.parsed));
+    const evidence = {
+      salaryOriginalText: clean((encoded || candidates[0])?.text).slice(0, 120),
+      salaryHadPua: Boolean(encoded),
+      salaryFontMaps: [...new Set(candidates.filter(item => item.parsed.decodedCount > 0)
+        .map(item => [...PUA_DIGITS].map(char => item.digitMap[char]).join('')))]
+    };
+    if (!chosen || conflict) {
+      const plain = conflict && [chosen, conflict].find(item => !item.parsed.hadPua);
+      const other = plain === chosen ? conflict : chosen;
+      return {
+        ...evidence, salary: '', salarySource: 'none', salaryDecodeFailed: Boolean(candidates.length || conflict),
+        salaryDecodeConflict: Boolean(conflict),
+        ...(plain ? { salaryDecodeMismatch: { expected: plain.parsed.decodedRaw, actual: other.parsed.decodedRaw } } : {})
+      };
     }
-    return '';
-  }
-
-  function inferDigitMap(plainSalaryText = '', puaText = '', existingMap = {}) {
-    const map = { ...(existingMap || {}) };
-    const plain = findSalaryInText(plainSalaryText, existingMap);
-    const puaToken = extractPuaSalaryToken(puaText);
-    if (!plain || !puaToken) return map;
-
-    const digits = plain.match(/\d/g) || [];
-    const chars = [...puaToken].filter(char => /[\uE000-\uF8FF]/.test(char));
-    if (digits.length !== chars.length) return map;
-
-    const evidence = {};
-    for (let index = 0; index < chars.length; index += 1) {
-      const char = chars[index];
-      const digit = digits[index];
-      if (evidence[char] && evidence[char] !== digit) return { ...(existingMap || {}) };
-      evidence[char] = digit;
-    }
-
-    // 标题中的明文薪资与同一卡片的私有区薪资是一组强证据。
-    // 允许它覆盖内置的顺序映射，以应对 BOSS 将来轮换字体编码。
-    return { ...map, ...evidence };
+    const preferred = dedicatedPlain.find(item => sameSalary(item.parsed, chosen.parsed)
+      && (item.parsed.months === chosen.parsed.months)) || chosen;
+    return { ...evidence, salary: preferred.parsed.decodedRaw, salarySource: preferred.source, salaryDecodeFailed: false };
   }
 
   const REMOTE_NON_WORK_SUFFIX = '(?:监测|控制|运维|支持|服务|诊断|操作|设备|系统|医疗|教学|协助|访问|连接|调试|巡检|调用|桌面)';
@@ -800,14 +719,16 @@
     normalizeStringList,
     normalizeNumberList,
     mergeSearchMetadata,
-    normalizeDigitMap,
     decodeBossText,
     decodeBossMultilineText,
     normalizeText,
     findSalaryInText,
     parseSalary,
-    extractPuaSalaryToken,
-    inferDigitMap,
+    PUA_DIGITS,
+    PUA_PATTERN,
+    isSalaryDigitMap,
+    sameSalary,
+    resolveSalaryEvidence,
     detectRemote,
     parseRecruiterActivity,
     recruiterActivityWithin,

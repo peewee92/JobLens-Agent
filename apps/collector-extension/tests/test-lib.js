@@ -176,13 +176,14 @@ const cases = [
   ['20-40万/年', 16.67, 33.33]
 ];
 
+const verifiedMap = Object.fromEntries([...lib.PUA_DIGITS].map((char, digit) => [char, String(digit)]));
 for (const [input, minK, maxK] of cases) {
-  const parsed = lib.parseSalary(input);
+  const parsed = lib.parseSalary(input, verifiedMap);
   assert.strictEqual(parsed.minK, minK, `${input} min`);
   assert.strictEqual(parsed.maxK, maxK, `${input} max`);
 }
 
-const daily = lib.parseSalary('-元/天');
+const daily = lib.parseSalary('-元/天', verifiedMap);
 assert.strictEqual(daily.type, 'daily');
 assert.strictEqual(daily.minK, null);
 

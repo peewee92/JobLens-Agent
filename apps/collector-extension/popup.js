@@ -1,5 +1,10 @@
 const VERSION = BossJobFilterLib.VERSION;
 const MAX_SELECTED_CITIES = 20;
+const AI_PRODUCT_KEYWORDS = [
+  'AI 产品经理', '人工智能产品经理', 'AI 应用产品经理',
+  'AI Agent 产品经理', '智能体产品经理', '大模型产品经理', 'AI 平台产品经理', 'AIGC 产品经理',
+  'AI 策略产品经理', 'AI 数据产品经理', 'AI 产品专家', '智能客服产品经理', 'AI 硬件产品经理', 'AI 座舱产品经理'
+];
 const DEFAULT_KEYWORDS = [
   'AI 应用开发工程师',
   'AI 应用开发',
@@ -19,7 +24,8 @@ const DEFAULT_KEYWORDS = [
   'Agent 开发',
   '多智能体',
   'RAG 开发工程师',
-  'AI 研发工程师'
+  'AI 研发工程师',
+  ...AI_PRODUCT_KEYWORDS
 ];
 const EXPLORATION_KEYWORDS = ['AI 应用工程师', '大模型工程师', 'AI Agent 开发', 'AI 技术方案工程师'];
 
@@ -292,13 +298,25 @@ function migratedCities(config) {
   return [CITY_DATA.defaultCity];
 }
 
+function missingAiProductKeywords(keywords) {
+  const key = value => String(value ?? '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+  const existing = new Set(keywords.map(key));
+  return AI_PRODUCT_KEYWORDS.filter(word => !existing.has(key(word)));
+}
+
 async function loadState() {
   const { lastConfig, lastRun, recentCityCodes: storedRecent, lastJobLensImportId: storedImportId } = await chrome.storage.local.get([
     'lastConfig', 'lastRun', 'recentCityCodes', 'lastJobLensImportId'
   ]);
   const config = lastConfig || {};
   recentCityCodes = Array.isArray(storedRecent) ? storedRecent.filter(code => CITY_DATA.byCode[code]) : [];
-  el('keywords').value = (config.keywords || DEFAULT_KEYWORDS).join('\n');
+  const savedKeywords = Array.isArray(config.keywords) ? config.keywords : null;
+  const additions = savedKeywords && config.aiProductKeywordsApplied !== true
+    ? missingAiProductKeywords(savedKeywords) : [];
+  el('keywords').value = [...(savedKeywords || DEFAULT_KEYWORDS), ...additions].join('\n');
+  if (additions.length) {
+    el('keywordAppendStatus').textContent = `已补齐 ${additions.length} 个 AI 产品搜索词，可编辑；开始搜索时才保存。`;
+  }
   el('appendExplorationKeywords').disabled = false;
   setSelectedCities(migratedCities(config));
   el('remote').checked = config.scopes?.remote ?? true;
@@ -407,7 +425,11 @@ el('start').addEventListener('click', async () => {
     delayMaxMs: 6500
   };
 
-  await chrome.storage.local.set({ pendingConfig: config, lastConfig: config, recentCityCodes });
+  await chrome.storage.local.set({
+    pendingConfig: config,
+    lastConfig: { ...config, aiProductKeywordsApplied: true },
+    recentCityCodes
+  });
   await chrome.tabs.create({ url: chrome.runtime.getURL('runner.html'), active: true });
   window.close();
 });

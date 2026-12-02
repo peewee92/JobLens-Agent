@@ -541,7 +541,7 @@ test('confirmed empty page resets consecutive failures; cutoff preserves collect
   assert.match(harness.document.title, /部分完成/);
 });
 
-function detailHarness(readDetail) {
+function detailHarness(readDetail, unverified = []) {
   const local = vm.createContext({
     URL, URLSearchParams,
     __BOSS_JOB_FILTER_TEST__: true,
@@ -582,7 +582,8 @@ function detailHarness(readDetail) {
   const { enrichDetails, buildStatistics } = local.BossAiRunnerInternals;
   const jobs = ['a', 'b', 'c'].map(id => ({
     ...scope, url: url(id), title: '后端工程师 ' + id, salary: '20-30K', recruiterActive: '今日活跃',
-    company: id === 'b' ? '卡片公司' : ''
+    company: id === 'b' ? '卡片公司' : '',
+    ...(unverified.includes(id) ? { salary: '', salaryDecodeFailed: true, salaryOriginalText: '\uE032K' } : {})
   }));
   return {
     navigated,
@@ -642,6 +643,18 @@ test('only a detail for the same URL can fill a blank company, and never overwri
   const { output } = await harness.collect();
   assert.deepEqual(Array.from(output, job => job.company), ['详情公司', '卡片公司', '']);
   assert.equal(output[2].detailSucceeded, false);
+});
+
+test('spare detail slots recover unverified salary only when the same job URL is proven', async () => {
+  const harness = detailHarness(meta => ({
+    url: meta.url === url('b') ? meta.url : undefined,
+    salary: '16-26K', salarySource: 'detail_salary', collectedAt: '2026-01-01', description: '示例正文'
+  }), ['b', 'c']);
+  const { output, totals } = await harness.collect();
+  assert.deepEqual(Array.from(output, job => job.salary), ['20-30K', '16-26K', '']);
+  assert.equal(output[1].salaryDecodeFailed, false);
+  assert.equal(output[2].salaryDecodeFailed, true);
+  assert.equal(totals.detailTargetsPlannedSalaryChecks, 2);
 });
 
 
