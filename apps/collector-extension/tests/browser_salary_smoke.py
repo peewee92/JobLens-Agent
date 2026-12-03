@@ -1,6 +1,7 @@
 """Isolated Chromium end-to-end test; requires Playwright Chromium and fonttools."""
 from base64 import b64encode
 from hashlib import sha256
+from html import escape
 from io import BytesIO
 import json
 from pathlib import Path
@@ -199,6 +200,117 @@ def verify_popup_layout(popup):
     print("Chromium: 12 px gap, all 9 keywords and search controls in the first screen, compact layout, keyboard and drafts passed.")
 
 
+def verify_preset_exports(browser, popup, base):
+    searches = []
+
+    # Only shorten the between-search pacing in this isolated, fully mocked run.
+    browser.add_init_script("""(() => {
+        if (location.protocol !== 'chrome-extension:' || location.pathname !== '/runner.html') return;
+        const nativeTimeout = window.setTimeout.bind(window);
+        window.setTimeout = (callback, ms, ...args) =>
+            nativeTimeout(callback, ms >= 3500 && ms <= 6500 ? 75 : ms, ...args);
+    })()""")
+
+    def preset_fixture(route):
+        query = parse_qs(urlparse(route.request.url).query)
+        word, city, page = (query[key][0] for key in ("query", "city", "page"))
+        searches.append((word, city, page))
+        identity = "fixture" + sha256(f"{word}:{city}".encode()).hexdigest()[:16]
+        title = escape(word) + ("（可远程办公）" if city == "100010000" else "")
+        route.fulfill(content_type="text/html; charset=utf-8", body=(
+            f'<!doctype html><input value="{escape(word, quote=True)}">'
+            '<main class="page-jobs-main"><div class="job-recommend-result">'
+            '<div class="job-list-container"><ul class="rec-job-list"><div class="card-area">'
+            + card(identity, title, "20-30K", "sans-serif", "modern") + "</div></ul></div></div></main>"
+        ))
+
+    search_route = BOSS + "/web/geek/jobs?*"
+    browser.route(search_route, preset_fixture)
+    # Simulate the saved v1.6.10 settings without changing the user's Chrome profile.
+    popup.evaluate("""async () => chrome.storage.local.set({lastConfig: {
+        version:'1.6.10', pagesPerQuery:2, scopes:{remote:true}, minSalaryK:13
+    }})""")
+    popup.reload()
+    expect(popup.locator("#taskEstimate")).to_contain_text("36 个搜索页")
+    expect(popup.locator("#taskEstimate")).to_contain_text("单轮最多搜索 32 页")
+    expect(popup.locator("#start")).to_be_disabled()
+    expect(popup.locator("#status")).to_be_empty()
+    pages_before = set(browser.pages)
+    keywords_before = popup.locator("#keywords").input_value()
+    popup.locator("#useSinglePage").press("Enter")
+    expect(popup.locator("#useSinglePage")).to_be_hidden()
+    expect(popup.locator("#start")).to_be_focused()
+    expect(popup.locator("#taskEstimate")).to_contain_text("18 个搜索页 + 8 个详情页")
+    expect(popup.locator("#remote")).to_be_checked()
+    expect(popup.locator("#selectedCities")).to_contain_text("武汉")
+    expect(popup.locator("#keywords")).to_have_value(keywords_before)
+    assert set(browser.pages) == pages_before and not searches
+    assert popup.evaluate("async () => (await chrome.storage.local.get('lastConfig')).lastConfig.pagesPerQuery") == 2
+
+    for preset, first_word in (
+        ("aiEngineering", "AI 应用开发"),
+        ("aiProductDelivery", "AI 产品经理"),
+        ("general", "Java 全栈开发"),
+    ):
+        if preset != "aiEngineering":
+            popup = browser.new_page()
+            popup.goto(base + "/popup.html")
+            expect(popup.locator("#start")).to_be_enabled()
+            popup.locator("#remote").uncheck()
+        popup.locator("#keywordPreset").select_option(preset)
+        popup.locator("#useKeywordTemplate").click()
+        words = popup.locator("#keywords").input_value().splitlines()
+        assert len(words) == 9 and words[0] == first_word
+        remote = popup.locator("#remote").is_checked()
+        expected = []
+        for word in words:
+            expected.append((word, "101200100", "1"))
+            if remote:
+                expected.append((word + " 远程", "100010000", "1"))
+
+        popup.get_by_role("tab", name="筛选设置").click()
+        popup.locator(".advanced-settings summary").click()
+        popup.locator("#detailMode").select_option("off")
+        popup.get_by_role("tab", name="找岗位").click()
+        assert not searches
+        previous_ids = popup.evaluate("async () => (await chrome.downloads.search({})).map(item => item.id)")
+        with browser.expect_page() as launched:
+            popup.locator("#start").click()
+        runner = launched.value
+        runner.wait_for_url(base + "/runner.html")
+        try:
+            expect(runner).to_have_title(re.compile(r"^完成"), timeout=15000 + 5500 * len(expected))
+            assert searches == expected, searches
+            stored = runner.evaluate("async () => (await chrome.storage.local.get('lastRun')).lastRun")
+            assert stored["report"]["config"]["keywordPreset"] == preset
+            assert stored["report"]["config"]["keywords"] == words
+            assert len(stored["report"]["jobs"]) == len(expected)
+            new_downloads = """async before => {
+                const records = await chrome.downloads.search({state:'complete'});
+                return records.filter(record => record.byExtensionId === chrome.runtime.id && !before.includes(record.id));
+            }"""
+            runner.wait_for_function(f"async before => (await ({new_downloads})(before)).length >= 4",
+                                     arg=previous_ids, timeout=10000)
+            downloads = runner.evaluate(new_downloads, previous_ids)
+            # Playwright redirects Chrome downloads to UUID paths. Read the actual files
+            # recorded by Chrome and compare exact bytes to this run's four payloads.
+            files = [Path(item["filename"]).read_bytes().decode("utf-8") for item in downloads]
+            csv, report, diagnostic, review = [stored[key] for key in (
+                "csv", "json", "diagnosticJson", "requirementReviewJson"
+            )]
+            assert sorted(files) == sorted((csv, report, diagnostic, review))
+            assert first_word in csv
+            assert json.loads(report) == stored["report"]
+            assert json.loads(diagnostic) == stored["diagnostics"]
+            assert json.loads(review) == stored["requirementReviewDataset"]
+            assert all(json.loads(data)["version"] == VERSION for data in (report, diagnostic, review))
+        except AssertionError as exc:
+            raise AssertionError(f"{preset}: {exc}\n{runner.locator('#log').inner_text()}") from exc
+        print(f"Chromium: {preset} searched {len(words)} exact keywords across {len(expected)} pages, all four downloads verified.")
+        searches.clear()
+    browser.unroute(search_route, preset_fixture)
+
+
 def run():
     ext_id = sha256(str(EXTENSION).encode()).hexdigest()[:32].translate(
         str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
@@ -291,8 +403,10 @@ def run():
         expect(popup.locator("#taskEstimate")).to_contain_text("最多 9 个搜索页 + 8 个详情页")
         expect(popup.locator("#remote")).not_to_be_checked()
         popup.locator("#keywords").fill("\n".join(f"测试词{i}" for i in range(33)))
-        popup.locator("#start").click()
-        expect(popup.locator("#status")).to_contain_text("单轮最多搜索 32 页")
+        expect(popup.locator("#start")).to_be_disabled()
+        expect(popup.locator("#taskEstimate")).to_contain_text("每词只搜 1 页仍超限")
+        expect(popup.locator("#useSinglePage")).to_be_hidden()
+        expect(popup.locator("#status")).to_be_empty()
         assert not popup.evaluate("async () => (await chrome.storage.local.get('pendingConfig')).pendingConfig")
         popup.locator("#keywordPreset").select_option("aiProductDelivery")
         popup.locator("#useKeywordTemplate").click()
@@ -313,7 +427,10 @@ def run():
         with browser.expect_page() as new_runner:
             popup.locator("#start").click()
         remote_run = new_runner.value
-        expect(remote_run).to_have_title(re.compile(r"^(部分)?完成"), timeout=45000)
+        try:
+            expect(remote_run).to_have_title(re.compile(r"^(部分)?完成"), timeout=45000)
+        except AssertionError as exc:
+            raise AssertionError(remote_run.locator("#log").inner_text()) from exc
         report = remote_run.evaluate("async () => (await chrome.storage.local.get('lastRun')).lastRun.report")
         decisions = {j["title"]: (j["remoteStatus"], j["keep"]) for j in report["candidates"]}
         assert decisions == {
@@ -323,6 +440,9 @@ def run():
         }, decisions
         assert report["jobs"][0]["area"] == "合肥·蜀山区"
         print("Chromium: default budget, oversized rejection, and real popup-to-runner remote evidence flow passed with offline pages.")
+        popup = browser.new_page()
+        popup.goto(base + "/popup.html")
+        verify_preset_exports(browser, popup, base)
         browser.close()
 
 

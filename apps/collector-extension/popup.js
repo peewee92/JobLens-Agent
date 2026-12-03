@@ -1,4 +1,4 @@
-const { VERSION, DETAIL_PAGE_LIMIT, uniqueSearchKeywords, searchBudget } = BossJobFilterLib;
+const { VERSION, SEARCH_PAGE_LIMIT, DETAIL_PAGE_LIMIT, uniqueSearchKeywords, searchBudget } = BossJobFilterLib;
 const MAX_SELECTED_CITIES = 20;
 const DEFAULT_KEYWORD_PRESET = 'aiEngineering';
 const KEYWORD_PRESETS = {
@@ -24,6 +24,8 @@ const selectedCities = new Map();
 let activeProvince = '湖北';
 let recentCityCodes = [];
 let lastJobLensImportId = null;
+let searchReady = false;
+let searchStarting = false;
 
 function selectPopupPanel(active) {
   if (active !== 'Search' && !el('cityPicker').hidden) showCityPicker(false);
@@ -224,20 +226,32 @@ function renderCityList() {
   for (const city of cities) container.appendChild(cityButton(city));
 }
 
-function currentSearchBudget() {
-  return searchBudget(uniqueSearchKeywords(el('keywords').value).length,
-    selectedCities.size + Number(el('remote').checked), Number(el('pagesPerQuery').value || 1),
-    el('detailMode').value === 'off' ? 0 : Number(el('detailLimit').value || 0));
+function currentSearchBudget(pagesPerQuery = Number(el('pagesPerQuery').value || 1)) {
+  const keywordCount = uniqueSearchKeywords(el('keywords').value).length;
+  const scopeCount = selectedCities.size + Number(el('remote').checked);
+  const detailPages = el('detailMode').value === 'off' ? 0 : Number(el('detailLimit').value || 0);
+  return { keywordCount, scopeCount, ...searchBudget(keywordCount, scopeCount, pagesPerQuery, detailPages) };
+}
+
+function canUseSinglePage(budget) {
+  return searchReady && !searchStarting && budget.searchPages > SEARCH_PAGE_LIMIT && !currentSearchBudget(1).error;
 }
 
 function updateTaskEstimate() {
-  const keywordCount = uniqueSearchKeywords(el('keywords').value).length;
-  const scopeCount = selectedCities.size + Number(el('remote').checked);
-  const { searchPages, detailPages, error } = currentSearchBudget();
+  const budget = currentSearchBudget();
+  const { keywordCount, scopeCount, searchPages, detailPages, error } = budget;
+  const recovery = el('useSinglePage');
+  const restoreStartFocus = document.activeElement === recovery && !recovery.hidden && !error;
+  const warning = keywordCount * scopeCount > SEARCH_PAGE_LIMIT
+    ? `单轮最多搜索 ${SEARCH_PAGE_LIMIT} 页。每词只搜 1 页仍超限；请减少城市、关闭全国远程或删减词表。`
+    : error;
   const estimate = el('taskEstimate');
-  estimate.textContent = `预计：${keywordCount} 个不同搜索词 × ${scopeCount} 个范围，最多 ${searchPages} 个搜索页 + ${detailPages} 个详情页。${error}`;
+  estimate.textContent = `预计：${keywordCount} 个不同搜索词 × ${scopeCount} 个范围，最多 ${searchPages} 个搜索页 + ${detailPages} 个详情页。${warning}`;
   estimate.classList.toggle('warning', Boolean(error));
-  el('status').textContent = '';
+  recovery.hidden = !canUseSinglePage(budget);
+  el('start').disabled = !searchReady || searchStarting || Boolean(error);
+  if (searchReady && !searchStarting) el('status').textContent = '';
+  if (restoreStartFocus) el('start').focus();
   updateSearchGuidance();
 }
 
@@ -375,6 +389,7 @@ async function loadState() {
   el('excludeIntern').checked = config.excludeIntern ?? false;
   el('excludeAssistant').checked = config.excludeAssistant ?? false;
   activeProvince = [...selectedCities.values()][0]?.province || '湖北';
+  searchReady = true;
   renderAllCityUi();
   renderJobLensImportLink(storedImportId);
 
@@ -417,7 +432,12 @@ el('useKeywordTemplate').addEventListener('click', () => {
   el('keywords').value = keywords.join('\n');
   el('pagesPerQuery').value = 1;
   el('detailLimit').value = DEFAULT_DETAIL_LIMIT;
-  el('keywordAppendStatus').textContent = `已替换为本组 ${keywords.length} 个词、每词一页、最多 ${DEFAULT_DETAIL_LIMIT} 个详情；范围不变，开始搜索时才保存。`;
+  el('keywordAppendStatus').textContent = `已填入本组 ${keywords.length} 个词；搜索范围不变，开始搜索时才保存。`;
+  updateTaskEstimate();
+});
+el('useSinglePage').addEventListener('click', () => {
+  if (!canUseSinglePage(currentSearchBudget())) return;
+  el('pagesPerQuery').value = 1;
   updateTaskEstimate();
 });
 el('pagesPerQuery').addEventListener('input', updateTaskEstimate);
@@ -430,15 +450,17 @@ for (const id of [
 }
 
 el('start').addEventListener('click', async () => {
-  const keywords = uniqueSearchKeywords(el('keywords').value);
+  if (!searchReady || searchStarting) return;
   const budget = currentSearchBudget();
   if (budget.error) {
-    el('status').textContent = budget.error;
+    updateTaskEstimate();
     return;
   }
-  if (el('start').disabled) return;
+  searchStarting = true;
   el('start').disabled = true;
+  el('status').textContent = '正在打开任务页…';
 
+  const keywords = uniqueSearchKeywords(el('keywords').value);
   const cities = [...selectedCities.values()];
   const selectedCodes = cities.map(city => city.code);
   recentCityCodes = [...new Set([...selectedCodes, ...recentCityCodes])].slice(0, 12);
@@ -466,13 +488,16 @@ el('start').addEventListener('click', async () => {
     delayMaxMs: 6500
   };
 
+  let startupError = '无法保存搜索设置。当前草稿已保留，请重试。';
   try {
     await chrome.storage.local.set({ pendingConfig: config, lastConfig: config, recentCityCodes });
+    startupError = '无法打开任务页。当前草稿已保留，请重试。';
     await chrome.tabs.create({ url: chrome.runtime.getURL('runner.html'), active: true });
     window.close();
-  } catch (error) {
-    el('start').disabled = false;
-    el('status').textContent = '未能启动采集，请关闭弹窗后重新检查配置。';
+  } catch {
+    searchStarting = false;
+    updateTaskEstimate();
+    el('status').textContent = startupError;
   }
 });
 
@@ -538,4 +563,8 @@ el('downloadRequirementReview').addEventListener('click', async () => {
   );
 });
 
-loadState();
+loadState().catch(() => {
+  searchReady = false;
+  el('start').disabled = true;
+  el('status').textContent = '无法读取已保存的设置，请关闭弹窗后重新打开。';
+});

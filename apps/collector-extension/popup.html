@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>岗位筛选 v1.6.10</title>
+  <title>岗位筛选 v1.6.11</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
   <main class="popup">
     <header class="app-header">
-      <h1>岗位筛选 <small>v1.6.10</small></h1>
+      <h1>岗位筛选 <small>v1.6.11</small></h1>
     </header>
     <div class="popup-tabs" role="tablist" aria-label="插件功能">
       <button id="tabSearch" type="button" role="tab" aria-controls="panelSearch" aria-selected="true">找岗位</button>
@@ -96,8 +96,9 @@
       </div>
       <footer id="searchActions" class="search-actions">
         <p id="taskEstimate" class="task-estimate" role="status"></p>
-        <p id="status" class="action-status" role="status"></p>
-        <button id="start" type="button" class="primary-button">开始搜索并自动导出</button>
+        <button id="useSinglePage" type="button" class="ghost-button" aria-describedby="taskEstimate" hidden>改为每词 1 页</button>
+        <p id="status" class="action-status" role="status">正在读取设置…</p>
+        <button id="start" type="button" class="primary-button" aria-describedby="taskEstimate status" disabled>开始搜索并自动导出</button>
         <p class="login-hint">搜索前请确认当前 Chrome 已登录 BOSS 直聘。</p>
       </footer>
     </section>

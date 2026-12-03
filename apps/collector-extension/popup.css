@@ -54,6 +54,7 @@ h1 small { margin-left: 4px; font-size: 12px; font-weight: 650; color: #087b63; 
 .filter-summary p { margin: 0 0 5px; color: #53656d; font-size: 12px; line-height: 1.5; }
 .search-actions { display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--border); }
 .search-actions .primary-button { margin-top: 0; }
+.search-actions .ghost-button { justify-self: start; }
 .login-hint { margin: 0; text-align: center; color: var(--muted); font-size: 11px; line-height: 1.4; }
 .quick-save { border-color: #bde5d9; }
 .quick-save h3 { font-size: 14px; margin: 10px 0 4px; overflow-wrap: anywhere; }

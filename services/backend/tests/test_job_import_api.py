@@ -203,7 +203,7 @@ def test_post_job_imports_returns_201_and_persists_complete_batch(
 
 @pytest.mark.parametrize(
     "collector_version",
-    ["1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.5.0", "1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.5", "1.6.6", "1.6.7", "1.6.8", "1.6.9", "1.6.10"],
+    ["1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.5.0", "1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.5", "1.6.6", "1.6.7", "1.6.8", "1.6.9", "1.6.10", "1.6.11"],
 )
 def test_collector_v14x_quality_evidence_is_accepted_and_preserved(
     api_environment: tuple[TestClient, sessionmaker[Session]],
@@ -255,7 +255,7 @@ def test_collector_v14x_quality_evidence_is_accepted_and_preserved(
             assert source.source_raw["recruiterActivityMaxAgeDays"] == 30
 
 
-@pytest.mark.parametrize("collector_version", ["1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.5", "1.6.6", "1.6.7", "1.6.8", "1.6.9", "1.6.10"])
+@pytest.mark.parametrize("collector_version", ["1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.5", "1.6.6", "1.6.7", "1.6.8", "1.6.9", "1.6.10", "1.6.11"])
 def test_quick_save_single_job_preserves_the_reviewed_description_and_reuses_job(api_environment, collector_version) -> None:
     client, factory = api_environment
     description = "岗位职责：负责服务接口设计和上线维护。\n任职要求：熟悉 Python 并具备三年以上开发经验。"

@@ -34,10 +34,10 @@ assert.ok(js.includes('先试更贴近的关键词'), 'one-page searches should 
 assert.ok(html.includes('30天内（推荐）'), 'recruiter activity filter should default to the recommended 30-day window');
 assert.ok(js.includes('活跃时间未知或无法确认在窗口内时保留'), 'popup should explain uncertain recruiter activity');
 
-function popup(lastConfig) {
+function popup(lastConfig, { load, save, open } = {}) {
   const elements = new Map(), writes = [], tabs = [];
   const element = () => ({
-    value: '', textContent: '', style: {}, classList: { add() {}, toggle() {} },
+    value: '', checked: false, textContent: '', style: {}, classList: { add() {}, toggle() {} },
     dataset: {}, parentElement: { parentElement: { style: {} } },
     setAttribute(name, value) { this[name] = value; }, focus() {},
     append() {}, appendChild() {}, addEventListener(event, callback) { this[event] = callback; }
@@ -49,8 +49,14 @@ function popup(lastConfig) {
   const context = vm.createContext({
     document: { getElementById: get, createElement: element },
     chrome: {
-      storage: { local: { get: async () => ({ lastConfig }), set: async data => writes.push(data) } },
-      tabs: { create: async tab => tabs.push(tab) },
+      storage: { local: { get: load || (async () => ({ lastConfig })), set: async data => {
+        await save?.(data);
+        writes.push(data);
+      } } },
+      tabs: { create: async tab => {
+        await open?.(tab);
+        tabs.push(tab);
+      } },
       runtime: { getURL: path => path }
     },
     window: { close() {} }
@@ -106,7 +112,10 @@ test('legacy settings stay intact without silently adding keywords; over-budget 
   assert.strictEqual(p.get('remotePolicy').value, 'cardOrDetail');
   assert.match(p.get('taskEstimate').textContent, /132 个搜索页/);
   await p.get('start').click();
-  assert.match(p.get('status').textContent, /单轮最多搜索 32 页/);
+  assert.strictEqual(p.get('start').disabled, true);
+  assert.match(p.get('taskEstimate').textContent, /单轮最多搜索 32 页.*每词只搜 1 页仍超限/);
+  assert.strictEqual(p.get('useSinglePage').hidden, true);
+  assert.strictEqual(p.get('status').textContent, '');
   assert.deepStrictEqual(p.writes, []);
   assert.deepStrictEqual(p.tabs, []);
 
@@ -130,5 +139,65 @@ test('legacy settings stay intact without silently adding keywords; over-budget 
   assert.strictEqual(reopened.get('keywordPreset').value, 'general');
   assert.strictEqual(reopened.get('keywords').value, [...presets.general, '自定义'].join('\n'));
   assert.deepStrictEqual(reopened.tabs, []);
+});
+
+test('36-page draft can recover to 18 pages without changing scope or starting automatically', async () => {
+  const p = popup({version: '1.6.10', pagesPerQuery: 2, scopes: {remote: true}, minSalaryK: 13});
+  await p.ready;
+  const estimate = p.get('taskEstimate');
+  assert.match(estimate.textContent, /36 个搜索页/);
+  assert.strictEqual(p.get('start').disabled, true);
+  assert.strictEqual(p.get('useSinglePage').hidden, false);
+  await p.get('start').click();
+  assert.strictEqual(p.get('status').textContent, '');
+  p.get('useSinglePage').click();
+  assert.match(estimate.textContent, /18 个搜索页 \+ 8 个详情页/);
+  assert.strictEqual(p.get('useSinglePage').hidden, true);
+  assert.strictEqual(p.get('start').disabled, false);
+  assert.deepStrictEqual(p.writes, []);
+  assert.deepStrictEqual(p.tabs, []);
+  await p.get('start').click();
+  const { pendingConfig } = p.writes[0];
+  assert.strictEqual(pendingConfig.pagesPerQuery, 1);
+  assert.strictEqual(pendingConfig.selectedCities[0].name, '武汉');
+  assert.strictEqual(pendingConfig.scopes.remote, true);
+  assert.strictEqual(pendingConfig.minSalaryK, 13);
+  assert.deepStrictEqual(Array.from(pendingConfig.keywords), presets.aiEngineering);
+  assert.strictEqual(p.tabs.length, 1);
+});
+
+test('startup shows stage-specific errors, allows retry and prevents duplicate submissions', async () => {
+  let shouldFailSave = true, shouldFailOpen = true;
+  const p = popup(undefined, {
+    save() { if (shouldFailSave) throw new Error('storage unavailable'); },
+    open() { if (shouldFailOpen) throw new Error('tabs unavailable'); }
+  });
+  await p.ready;
+  p.get('keywords').value = '手动编辑的词';
+  await p.get('start').click();
+  assert.match(p.get('status').textContent, /无法保存搜索设置/);
+  assert.strictEqual(p.get('start').disabled, false);
+  shouldFailSave = false;
+  await p.get('start').click();
+  assert.match(p.get('status').textContent, /无法打开任务页/);
+  assert.strictEqual(p.get('start').disabled, false);
+  shouldFailOpen = false;
+  const launch = p.get('start').click();
+  assert.match(p.get('status').textContent, /正在打开任务页/);
+  await p.get('start').click();
+  await launch;
+  assert.strictEqual(p.get('keywords').value, '手动编辑的词');
+  assert.strictEqual(p.writes.length, 2);
+  assert.strictEqual(p.tabs.length, 1);
+});
+
+test('settings read failure keeps Start unavailable and reports the failure', async () => {
+  const p = popup(undefined, {async load() { throw new Error('settings unavailable'); }});
+  await p.ready;
+  assert.strictEqual(p.get('start').disabled, true);
+  assert.match(p.get('status').textContent, /无法读取已保存的设置/);
+  await p.get('start').click();
+  assert.deepStrictEqual(p.writes, []);
+  assert.deepStrictEqual(p.tabs, []);
 });
 console.log('Popup UX copy and guidance tests passed.');

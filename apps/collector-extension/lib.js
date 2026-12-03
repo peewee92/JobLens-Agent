@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '1.6.10';
+  const VERSION = '1.6.11';
   const MAX_CAPTURED_DESCRIPTION_CHARS = 30_000;
   const SEARCH_PAGE_LIMIT = 32;
   const DETAIL_PAGE_LIMIT = 24;
