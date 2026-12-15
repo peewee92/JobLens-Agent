@@ -180,6 +180,18 @@ def test_local_draft_deduplicates_identical_total_and_defers_conflicting_totals(
     assert any("总研发年限" in warning for warning in conflict.warnings)
 
 
+def test_uncovered_project_after_personal_work_is_flagged_not_invented() -> None:
+    span = "维护内部检索与问答工具"
+    text = (
+        f"#### 项目一：文档助手\n- {span}\n## 个人项目\n### 其他工作\n"
+        "**2022.05 - 2023.05 ｜ 报表平台** **技术栈：** SQL\n- 开发周报导出\n## 教育经历"
+    )
+    draft, *_ = recover_partial_profile_output(text, _output(span))
+    note, = (w for w in draft.warnings if "段落没有对应" in w)
+    assert "报表平台" in note and "文档助手" not in note and "SQL" not in note
+    assert not any("报表平台" in e.summary for e in draft.evidence)
+
+
 def test_review_recovers_explicit_title_education_and_same_bullet_metrics() -> None:
     title = "应用工程师｜Application Engineer"
     school = "示例大学 ｜ 软件工程 ｜ 本科"

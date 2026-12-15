@@ -47,7 +47,7 @@ from app.domain.job_requirements import RequirementType
 TraceUnitOfWorkFactory = Callable[[], AbstractTraceUnitOfWork]
 
 MATCHER_VERSION = "semantic-match-v2"
-PROMPT_VERSION = "semantic-match-v7"
+PROMPT_VERSION = "semantic-match-v8"
 
 # Only the anchored four-part clause seen in the BOSS regression. The
 # alternative belongs to the language list, not to the three requirements after it.

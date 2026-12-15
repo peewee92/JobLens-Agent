@@ -465,6 +465,10 @@ Rules:
   allocating work and project items. Preserve school, major and degree verbatim.
 - Cover distinct employers and personal projects before adding multiple bullets
   from the same role. Identify each employer or project in its summary when stated.
+  First inventory all dated roles and project sections, including those after
+  independent projects. Spend one item per distinct role or project first, then
+  allocate spare items to outcomes. With four or more projects, use at most
+  three items per project. Prefer measurable business results over tool lists.
 - Keep titles, summaries and warnings in the language of the resume.
 - Never invent companies, projects, achievements, years, metrics, or skills.
 - Read the entire resume before choosing evidence; the headline and skill list

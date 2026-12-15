@@ -176,6 +176,14 @@ class OpenAISemanticMatcher(AbstractSemanticMatcher):
                 evidence_ids[ref, evidence_ref] = candidate.evidence_id
                 candidates.append(replace(candidate, evidence_id=evidence_ref))
             wire_requirements.append(replace(item, requirement_id=ref, candidates=tuple(candidates)))
+        # Also constrain the provider's JSON schema (sent in the prompt in JSON
+        # mode). The local check below still enforces each individual pairing.
+        fields = schema["$defs"]["_SemanticAssessmentSchema"]["properties"]
+        fields["requirementId"]["enum"] = list(requirement_ids)
+        if evidence_refs:
+            fields["evidenceIds"]["items"]["enum"] = list(evidence_refs.values())
+        else:
+            fields["evidenceIds"]["maxItems"] = 0
         user_payload = json.dumps(
             semantic_input_payload(tuple(wire_requirements)),
             ensure_ascii=False,
@@ -288,20 +296,28 @@ class OpenAISemanticMatcher(AbstractSemanticMatcher):
             ) from error
 
         usage = payload.get("usage") if isinstance(payload, dict) else None
-        try:
-            assessments = tuple(
-                SemanticMatchAssessmentOutput(
-                    requirement_id=requirement_ids[item.requirement_id],
-                    verdict=item.verdict,
-                    evidence_ids=tuple(evidence_ids[item.requirement_id, ref] for ref in item.evidence_ids),
+        assessments = []
+        for index, item in enumerate(parsed.assessments, 1):
+            ref = item.requirement_id
+            if ref not in requirement_ids:
+                problem = "requirement"
+            elif any(key not in evidence_refs.values() for key in item.evidence_ids):
+                problem = "evidence"
+            elif any((ref, key) not in evidence_ids for key in item.evidence_ids):
+                problem = "out-of-scope evidence"
+            else:
+                assessments.append(SemanticMatchAssessmentOutput(
+                    requirement_id=requirement_ids[ref], verdict=item.verdict,
+                    evidence_ids=tuple(evidence_ids[ref, key] for key in item.evidence_ids),
                     reason=item.reason,
-                )
-                for item in parsed.assessments
+                ))
+                continue
+            # Never include the returned string (potentially personal text) in traces.
+            raise InvalidSemanticMatcherOutputError(
+                f"Semantic Match returned an unknown request reference: {problem} at row {index}."
             )
-        except KeyError as error:
-            raise InvalidSemanticMatcherOutputError("Semantic Match returned an unknown request reference.") from error
         return SemanticMatcherResult(
-            output=SemanticMatchOutput(assessments=assessments),
+            output=SemanticMatchOutput(assessments=tuple(assessments)),
             model=self._model,
             input_tokens=_optional_int(usage, input_tokens_key),
             output_tokens=_optional_int(usage, output_tokens_key),
@@ -393,7 +409,11 @@ _SYSTEM_PROMPT = """Judge how well each supplied Profile Evidence candidate supp
 Rules:
 - Use only the supplied JobRequirement and candidate Evidence as career facts. You may use general technical/domain knowledge only to judge the relationship between capabilities explicitly named in those inputs; never invent unstated career facts.
 - Return each requested requirement exactly once and in the same order.
-- If evidence is supplied as a dictionary, look up each candidate's evidenceId there.
+- When there is an evidence dictionary, directIds and relatedIds are the ONLY
+  permitted evidenceIds for that row. Look up the exact keys; never number them
+  by position. An empty directIds forbids matched. If both lists are empty,
+  return not_matched with evidenceIds=[] and state what needs verification.
+  Cite at most two strongest examples per row. Check each ID against its row.
   Use project names or concrete descriptions in reasons, never opaque IDs such as E01 or R02.
 - Copy requirementId and evidenceIds exactly from the input. For each assessment, cite only IDs listed in that requirement's own candidates; do not copy evidence from another requirement unless it is also a candidate for this one.
 - matched means cited Evidence explicitly demonstrates the requirement.

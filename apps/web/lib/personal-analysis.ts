@@ -93,7 +93,10 @@ export function callFailure(item: Receipt): string {
   if (item.responseStatus === 429) return "模型限流或额度不足，请核对模型账户。";
   if (item.responseStatus === 400 || item.responseStatus === 404 || item.responseStatus === 422)
     return "模型或协议不兼容，请在账号设置核对服务地址、模型名称和请求协议。";
-  if (item.errorCode === "facts_changed") return "资料已改变，旧的结果未保存。";
+  if (item.errorCode === "facts_changed" || item.errorCode === "match_facts_changed")
+    return "资料已改变，旧的结果未保存。";
+  if (item.errorCode === "semantic_output_not_grounded")
+    return "模型返回的匹配判断或经历引用未通过核对，未保存新报告。此次请求可能已计费，没有自动重试。请核对岗位要求和经历后再决定是否重新分析。";
   return "没有得到有依据的有效结果，请核对原始资料及模型的结构化输出能力。没有自动重试。";
 }
 export const recommendation: Record<string, string> = {

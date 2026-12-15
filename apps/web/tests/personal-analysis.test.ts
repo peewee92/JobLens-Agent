@@ -58,6 +58,8 @@ test("failed and uncertain requests never imply success or an automatic retry", 
   assert.match(callFailure({...record, responseStatus: 401}), /重新配置/);
   assert.match(callFailure({...record, responseStatus: 402}), /余额不足/);
   assert.match(callFailure({...record, responseStatus: 404}), /不兼容/);
+  assert.match(callFailure({...record, responseStatus: 200, errorCode: "semantic_output_not_grounded"}),
+    /未保存新报告.*可能已计费.*没有自动重试/);
   assert.match(callFailure(record), /核对/);
 });
 

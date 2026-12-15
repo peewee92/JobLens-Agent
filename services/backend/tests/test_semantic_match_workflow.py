@@ -131,7 +131,9 @@ def test_personal_match_sees_later_projects_once_and_scopes_education() -> None:
     assert [c.evidence_id for c in first.candidates] == [j.id for j in jobs]
     assert all(c.relevance_tier == EvidenceRelevanceTier.RELATED for c in first.candidates)
     assert [c.evidence_id for c in education.candidates] == ["d"]
-    assert direct == hits.requirements[0] and retrieved.candidate_count == 18
+    assert direct.candidates[0] == hits.requirements[0].candidates[0]
+    assert [c.evidence_id for c in direct.candidates[1:]] == [j.id for j in jobs]
+    assert retrieved.candidate_count == 26
     item = _eligibility().requirements[0]
     payload = semantic_input_payload(tuple(
         semantic_requirement_input(replace(item, requirement_id=r.requirement_id), r.candidates)
@@ -139,7 +141,9 @@ def test_personal_match_sees_later_projects_once_and_scopes_education() -> None:
     ))
     assert payload["evidence"]["7"]["summary"] == jobs[-1].summary
     assert str(payload).count(jobs[-1].summary) == 1
-    assert [c["evidenceId"] for c in payload["requirements"][2]["candidates"]] == ["d"]
+    assert payload["requirements"][2]["relatedIds"] == ["d"]
+    assert payload["requirements"][0]["directIds"] == []
+    assert payload["requirements"][0]["relatedIds"] == [j.id for j in jobs]
 
 
 def _workflow(
@@ -194,14 +198,14 @@ def test_related_mcp_evidence_can_be_partial_but_cannot_override_blocked(
     assert result.assessments[0].profile_fact_refs == ()
     assert result.provider_calls == 1
     assert result.trace_runs_created == 1
-    assert result.prompt_version == "semantic-match-v7"
+    assert result.prompt_version == "semantic-match-v8"
     assert result.trace_run_id is not None
 
     with session_factory() as session:
         trace = session.get(TraceSpanORM, result.trace_run_id)
         assert trace is not None
         assert trace.capability == "semantic_match"
-        assert trace.prompt_version == "semantic-match-v7"
+        assert trace.prompt_version == "semantic-match-v8"
         assert trace.output["assessments"][0]["verdict"] == "partial"
         assert trace.input_refs["jobId"] == "job_1"
         assert trace.input_refs["candidateEvidenceIds"] == ["ev_tools"]

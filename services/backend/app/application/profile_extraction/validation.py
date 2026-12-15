@@ -54,6 +54,10 @@ def recover_partial_profile_output(
 
 
 _NUMBER = re.compile(r"(?<![a-zA-Z\d.])\d+(?:\.\d+)?[%+]?")
+_PROJECT_HEADING = re.compile(
+    r"^[#* \t]*(?:\d{4}[./年]\d{1,2}月?\s*[-—–至~]\s*(?:\d{4}[./年]\d{1,2}月?|至今)\s*[|｜]"
+    r"|项目[一二三四五六七八九十\d]+\s*[:：])\s*([^*|｜]{2,80})"
+)
 
 
 def _review_excerpts(text: str, draft: ProfileExtractionOutput) -> ProfileExtractionOutput:
@@ -104,6 +108,20 @@ def _review_excerpts(text: str, draft: ProfileExtractionOutput) -> ProfileExtrac
                 warnings.append("模型漏掉了教育经历，已附简历原文摘录，请核对后再保存。")
             else:
                 warnings.append("简历有教育信息，但模型未提取。请在详细编辑中核对并补充。")
+    # Show uncovered sections for review; a heading alone is not career evidence.
+    uncovered = []
+    for i, line in enumerate(lines):
+        heading = _PROJECT_HEADING.match(line)
+        if not heading:
+            continue
+        end = i + 1
+        while end < len(lines) and not (lines[end].startswith("#") or _PROJECT_HEADING.match(lines[end])):
+            end += 1
+        section = "\n".join(lines[i:end])
+        if not any(item.evidence_span in section for item in evidence):
+            uncovered.append(heading.group(1).strip())
+    if uncovered:
+        warnings.append("以下段落没有对应的经历引用，请核对是否需要手动补充：" + "、".join(uncovered[:6]))
     return replace(draft, headline=headline, evidence=tuple(evidence), warnings=tuple(warnings))
 
 

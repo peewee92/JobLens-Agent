@@ -20,19 +20,23 @@ from app.application.match_report import BuildJobMatchReportUseCase
 from app.workflows.semantic_match import SemanticMatchWorkflow, MATCHER_VERSION, PROMPT_VERSION
 
 
-def include_confirmed_examples(result: JobEvidenceRetrievalResult, entries: tuple[EvidenceDetail, ...]):
-    """No retrieval hit is not a gap. Offer a bounded, indirect set from the confirmed profile."""
+def include_confirmed_examples(
+    result: JobEvidenceRetrievalResult, entries: tuple[EvidenceDetail, ...],
+) -> JobEvidenceRetrievalResult:
+    """A lexical hit must not hide other projects. Preserve its tier, never upgrade a fallback."""
     examples = tuple(CandidateEvidence(
         e.id, e.key, e.type, e.summary, e.source, EvidenceRelevanceTier.RELATED,
         EvidenceRetrievalBasis.RELATED_CAPABILITY_HINT, (), "待核对的已确认经历"
     ) for e in entries)
-    education = tuple(e for e in examples if e.evidence_type == EvidenceType.EDUCATION)[:12]
-    work = tuple(e for e in examples if e.evidence_type != EvidenceType.EDUCATION)[:12]
-    rows = tuple(
-        item if item.candidates else replace(
-            item, candidates=education if item.type == RequirementType.EDUCATION else work
-        ) for item in result.requirements
-    )
+    education = tuple(e for e in examples if e.evidence_type == EvidenceType.EDUCATION)[:16]
+    work = tuple(e for e in examples if e.evidence_type != EvidenceType.EDUCATION)[:16]
+    expanded = []
+    for item in result.requirements:
+        existing = {c.evidence_id for c in item.candidates}
+        pool = education if item.type == RequirementType.EDUCATION else work
+        extra = tuple(c for c in pool if c.evidence_id not in existing)
+        expanded.append(replace(item, candidates=item.candidates + extra[:max(0, 16 - len(existing))]))
+    rows = tuple(expanded)
     return replace(result, requirements=rows, candidate_count=sum(len(r.candidates) for r in rows))
 
 
