@@ -3,6 +3,7 @@
 This module only assembles the application: create the FastAPI app and
 register routers / lifecycle. Business logic does NOT belong here.
 """
+import os
 from fastapi import FastAPI
 
 from app.api.error_handlers import register_exception_handlers
@@ -21,6 +22,9 @@ def create_app(*, enable_local_capture: bool = True) -> FastAPI:
     if enable_local_capture:
         app.include_router(url_capture_router, prefix="/api/v1", tags=["job-imports"])
 
+    if enable_local_capture and os.getenv("JOBLENS_LOCAL_PRODUCT") == "1":
+        from app.byok.product import install_product
+        install_product(app)
     return app
 
 

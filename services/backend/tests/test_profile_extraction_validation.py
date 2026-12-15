@@ -178,3 +178,52 @@ def test_local_draft_deduplicates_identical_total_and_defers_conflicting_totals(
     conflict, *_ = recover_partial_profile_output(f"{text}\n总工作年限：7 年。", _output(span))
     assert conflict.years_of_experience is None
     assert any("总研发年限" in warning for warning in conflict.warnings)
+
+
+def test_uncovered_project_after_personal_work_is_flagged_not_invented() -> None:
+    span = "维护内部检索与问答工具"
+    text = (
+        f"#### 项目一：文档助手\n- {span}\n## 个人项目\n### 其他工作\n"
+        "**2022.05 - 2023.05 ｜ 报表平台** **技术栈：** SQL\n- 开发周报导出\n## 教育经历"
+    )
+    draft, *_ = recover_partial_profile_output(text, _output(span))
+    note, = (w for w in draft.warnings if "段落没有对应" in w)
+    assert "报表平台" in note and "文档助手" not in note and "SQL" not in note
+    assert not any("报表平台" in e.summary for e in draft.evidence)
+
+
+def test_review_recovers_explicit_title_education_and_same_bullet_metrics() -> None:
+    title = "应用工程师｜Application Engineer"
+    school = "示例大学 ｜ 软件工程 ｜ 本科"
+    span = "维护内部检索与问答工具"
+    bullet = f"- {span}，在 **52 题** 上准确率从 40.5% 提高到 80%。"
+    text = f"# 简历\n**{title}** 7 年系统研发经验 ｜ 近 2 年专注 AI 开发\n{bullet}\n## 教育背景\n**{school}**"
+    base = _output(span)
+    work = replace(base.evidence[0], summary=f"{span}，52 题准确率达 80%。")
+    parsed = replace(base, headline="应用工程师，2 年 AI 开发", evidence=(work,))
+    proposal, *_ = recover_partial_profile_output(text, parsed)
+    assert proposal.headline == title
+    assert proposal.evidence[0] == replace(work, evidence_span=bullet)
+    education = proposal.evidence[1]
+    assert education.type == EvidenceType.EDUCATION
+    assert education.summary == education.evidence_span == school
+    assert any("原文摘录" in w for w in proposal.warnings)
+    assert any("职业定位" in w for w in proposal.warnings)
+    again, *_ = recover_partial_profile_output(text, proposal)
+    assert again.evidence == proposal.evidence
+
+
+@pytest.mark.parametrize("body", [
+    "培训学校 ｜ 短期培训 ｜ 非本科",
+    "示例大学 ｜ 软件工程 ｜ 本科\n示例学院 ｜ 计算机 ｜ 硕士",
+    "",
+])
+def test_review_never_guesses_a_degree_or_borrows_numbers_from_another_bullet(body: str) -> None:
+    span = "维护内部检索与问答工具"
+    base = _output(span)
+    item = replace(base.evidence[0], summary=f"{span}，效率提升 60%。")
+    text = f"{span}，效率提升 6%。\n另一个项目提升 60%。\n## 教育经历\n{body}"
+    proposal, *_ = recover_partial_profile_output(text, replace(base, evidence=(item,)))
+    assert proposal.evidence == (replace(item, summary=span),)
+    assert any("教育信息" in w for w in proposal.warnings)
+    assert any("数字" in w for w in proposal.warnings)

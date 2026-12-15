@@ -2,6 +2,7 @@
 from datetime import UTC, datetime
 from hashlib import sha256
 from sqlalchemy import select
+from app.repositories.sqlalchemy_job_availability_guard import lock_job_write
 from app.db.models import JobORM, JobRequirementExtractionORM, RequirementCallORM
 from app.repositories.sqlalchemy_job_requirement_unit_of_work import SqlAlchemyJobRequirementUnitOfWork
 
@@ -51,7 +52,7 @@ class SqlAlchemyRequirementCalls:
     def reserve(self, *, job_id, action_id, command, snapshot, acknowledged):
         command_digest = digest(command)
         with self.sessions() as session:
-            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            lock_job_write(session)
             old = session.get(self.record_type, action_id)
             if old:
                 if old.job_id != job_id or old.command_digest != command_digest:
@@ -77,7 +78,7 @@ class SqlAlchemyRequirementCalls:
 
     def begin_attempt(self, action_id):
         with self.sessions() as session:
-            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            lock_job_write(session)
             row = session.get(self.record_type, action_id)
             if row is None or row.status != "running" or row.attempts != 0:
                 raise RequirementCallConflict("call_budget_or_execution_conflict")
@@ -90,7 +91,7 @@ class SqlAlchemyRequirementCalls:
             value = usage.get(name, usage.get(fallback))
             return value if type(value) is int and value >= 0 else None
         with self.sessions.begin() as session:
-            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            lock_job_write(session)
             row = session.get(self.record_type, action_id)
             if row.status == "running":
                 row.response_status = status
@@ -99,7 +100,7 @@ class SqlAlchemyRequirementCalls:
 
     def fail(self, action_id, code):
         with self.sessions.begin() as session:
-            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            lock_job_write(session)
             row = session.get(self.record_type, action_id)
             if row and row.status == "running":
                 row.status = "uncertain" if row.attempts and row.response_status is None else "failed"

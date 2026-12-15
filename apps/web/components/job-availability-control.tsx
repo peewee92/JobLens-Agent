@@ -32,7 +32,7 @@ export function JobAvailabilityControl({jobId, inactive, revision}: {
   }
   return <div className="notice">
     <p>{!known ? "暂时无法确认岗位标记，请刷新或检查服务版本。" : inactive
-      ? "你已标记此岗位失效；它不会进入当前推荐。历史分析和投递记录仍保留。"
+      ? "你已标记此岗位失效；它不会进入当前推荐。历史分析和准备记录仍保留。"
       : "如果你确认不再考虑这个岗位，可以自行标记失效。"}</p>
     <p>这是你的标记，不代表招聘网站的实时状态；重新导入不会自动恢复。</p>
     <button type="button" className="button-secondary" disabled={!known || pending} onClick={change}>

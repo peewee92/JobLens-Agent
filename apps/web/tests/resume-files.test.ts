@@ -16,3 +16,10 @@ test("resume file validation rejects unsupported empty and oversized files", () 
     "文件超过 5 MiB，请压缩后再上传。",
   );
 });
+
+test("only the personal editor opts into local Markdown and text previews", () => {
+  assert.equal(validateResumeFile({name:"简历.MD",size:50},true),null);
+  assert.equal(validateResumeFile({name:"简历.txt",size:0},true),"文件为空，请重新选择。");
+  assert.ok(validateResumeFile({name:"简历.md.html",size:101},true));
+  assert.ok(validateResumeFile({name:"简历.md",size:101}));
+});

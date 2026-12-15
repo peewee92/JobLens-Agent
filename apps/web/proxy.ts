@@ -28,6 +28,14 @@ export function proxy(request: NextRequest) {
   if (isPrivateWorkspaceBuild()) return privateProxy(request);
   const path = request.nextUrl.pathname;
   const isRead = request.method === "GET" || request.method === "HEAD";
+  // The production gateway serves only the personal app. Demo deployments have no upstream.
+  if (hostingOrigin(process.env.JOBLENS_PRIVATE_UPSTREAM_URL) && !path.startsWith("/_next/")) {
+    if (path === PRIVATE_WORKSPACE_PATH || path.startsWith(PRIVATE_WORKSPACE_PATH + "/")) return NextResponse.next();
+    if (!isRead || path.startsWith("/api/")) return new NextResponse(null, {status: 404});
+    const next = request.nextUrl.clone();
+    next.pathname = PRIVATE_WORKSPACE_PATH + (path !== "/" && privateRouteKind(path) === "page" ? path : "");
+    return NextResponse.redirect(next, 307);
+  }
   if (path === "/demo") {
     if (!isRead) return new NextResponse(null, {status: 404});
     const destination = request.nextUrl.clone();
@@ -38,8 +46,6 @@ export function proxy(request: NextRequest) {
   if (path === "/api/demo/session" || path === "/api/byok/demo/session") {
     return new NextResponse(null, {status: 404});
   }
-  if ((path === PRIVATE_WORKSPACE_PATH || path.startsWith(`${PRIVATE_WORKSPACE_PATH}/`)) &&
-      hostingOrigin(process.env.JOBLENS_PRIVATE_UPSTREAM_URL)) return NextResponse.next();
   if (!publicDemoEnabled()) return NextResponse.next();
   if (!isRead &&
       !demoOriginAllowed(request.headers.get("origin"), process.env.JOBLENS_DEMO_FRONTEND_ORIGIN)) {

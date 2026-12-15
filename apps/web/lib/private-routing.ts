@@ -1,11 +1,11 @@
 export const PRIVATE_SIGN_IN_HEADER = "x-joblens-private-sign-in-page";
-const pageRoots = new Set(["", "profile", "jobs", "import", "imports", "agent", "recommendations", "applications", "gaps"]);
+const pageRoots = new Set(["", "profile", "jobs", "import", "imports", "agent", "recommendations", "applications", "gaps", "connect"]);
 const apiRoots = new Set([
-  "workspace-session", "profile", "profile-proposals", "search-intent", "jobs", "job-imports", "career-agent",
+  "ai", "workspace-session", "profile", "profile-proposals", "search-intent", "jobs", "job-imports", "career-agent",
   "match-batch", "match-ranking", "application-workspaces", "user-feedback", "target-cohort", "requirement-batch",
 ]);
 
-/** Exclude demo, model credentials, and maintenance from the private web surface. */
+/** Exclude demo sessions and maintenance from the private web surface. */
 export function privateRouteKind(path: string): "api" | "page" | "session" | "sign-in" | "blocked" {
   if (path === "/api/workspace-session") return "session";
   if (path === "/sign-in") return "sign-in";

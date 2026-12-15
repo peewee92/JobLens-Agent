@@ -380,6 +380,7 @@ test("recommendations page explains batch-local ranks without fake probability l
   assert.match(page, /recomputeJob/);
   assert.match(page, /你刚为「/);
   assert.match(page, /排到重新计算的最前面/);
+  assert.match(page, /focusJobReport \? "排序已采用当前资料对应的报告。" : "更新资料不会自动调用模型/);
   assert.match(page, /focus-job-/);
   assert.match(page, /推荐候选 \{candidateRanks\.size\} 个/);
   assert.match(page, /序号只代表本批顺序，不是全库排名/);
@@ -489,7 +490,8 @@ test("recommendations page explains batch-local ranks without fake probability l
   assert.match(feedback, /setSelectedReasons\(decision === "rejected" \? normalizedReasons : \[\]\)/);
   assert.match(page, /重新计算当前输入已准备好的岗位/);
   assert.match(page, /\/profile\?next=\/recommendations#profile-evidence/);
-  assert.match(page, /没有完整 MatchReport 的岗位不会被偷偷猜一个名次/);
+  assert.match(page, /没有完整匹配报告的岗位不参与排序/);
+  assert.doesNotMatch(page, /同为 blocked|没有完整 MatchReport/);
   assert.match(page, /fetchMatchRanking/);
   assert.match(page, /fetchLatestUserFeedback/);
   assert.match(page, /fetchMatchReviewReadiness/);

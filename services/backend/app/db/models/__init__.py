@@ -95,3 +95,5 @@ from app.db.models.application_workspace import AnalysisExecutionReceiptORM
 from app.db.models.requirement_call import RequirementCallORM
 
 from app.db.models.semantic_call import SemanticCallORM
+
+from app.db.models.preparation_call import PreparationCallORM  # noqa: F401

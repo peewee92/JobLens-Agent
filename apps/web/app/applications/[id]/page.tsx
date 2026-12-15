@@ -15,7 +15,8 @@ import {ApplicationActionControls} from "@/components/application-action-control
 import {ApplicationEvidenceControls} from "@/components/application-evidence-controls";
 import {ApplicationInterviewControls} from "@/components/application-interview-controls";
 import {ApplicationResumeControls} from "@/components/application-resume-controls";
-import {ApplicationStatusControls} from "@/components/application-status-controls";
+import {personalProduct} from "@/lib/product";
+import {PersonalAnalysis} from "@/components/personal-analysis";
 import {ServiceError} from "@/components/service-error";
 import {WorkspaceSections} from "@/components/workspace-sections";
 import {WorkspaceTaskList} from "@/components/workspace-task-list";
@@ -46,13 +47,9 @@ import {readOptionalPreparation} from "@/lib/workspace-optional-preparation";
 
 export const dynamic = "force-dynamic";
 
-const statusLabel: Record<string, string> = {
-  considering: "考虑中", preparing: "准备中", ready_to_apply: "待投递", applied: "已投递",
-  interviewing: "面试中", offer: "已获 Offer", rejected: "未通过", withdrawn: "已退出",
-};
-
 export default async function ApplicationWorkspacePage({params}: {params: Promise<{id: string}>}) {
   const {id} = await params;
+  const personal = personalProduct();
   const notice = await systemReadinessNotice(`/applications/${encodeURIComponent(id)}`);
   if (notice) return notice;
   try {
@@ -68,7 +65,7 @@ export default async function ApplicationWorkspacePage({params}: {params: Promis
           <p>状态：{actionStatusLabels[action.status] ?? "待核对"}</p>
           <ApplicationActionControls workspaceId={id} actorId="local-user" actions={[action]} /></article>)}
         {!actions.length && <p>尚无保存的行动，请返回已保存分析，明确开始执行。</p>}
-        <p>公开演示不开放私人事实、简历上传、投递状态修改或模型调用。临时进度在会话过期或服务重启后重置。</p>
+        <p>公开演示不开放私人事实、简历上传或模型调用。临时进度在会话过期或服务重启后重置。</p>
         <Link href="/applications">查看我的准备</Link><a href={workspacePath("/")}>返回首页</a></section>;
     }
 
@@ -130,12 +127,11 @@ export default async function ApplicationWorkspacePage({params}: {params: Promis
         <div>
           <PageHeading kicker="岗位准备工作区" title={job.title} description={job.company} />
           <div className="jl-inline">
-            <Badge tone="info">{statusLabel[overview.workspace.status] ?? "状态待核实"}</Badge>
             {savedPreparation && historicalPreparation && <Badge tone="warning">资料已变化</Badge>}
             <span className="muted-copy">系统不会替你投递或确认经历。</span>
           </div>
         </div>
-        <Panel className="jl-workbench-focus jl-workspace-next" aria-labelledby="workspace-next-title">
+        {!personal && <Panel className="jl-workbench-focus jl-workspace-next" aria-labelledby="workspace-next-title">
           <div className="stack-sm">
             <p className="jl-kicker">建议下一步</p>
             {savedPreparation && historicalPreparation ? <>
@@ -149,9 +145,12 @@ export default async function ApplicationWorkspacePage({params}: {params: Promis
           {savedPreparation && historicalPreparation ?
             <Button asChild><Link href={`/agent/results/${encodeURIComponent(savedPreparation.threadId)}/update`}>核对并更新分析</Link></Button>
             : <Button asChild><a href={workspacePath(overview.nextBestAction.href)}>继续这一步 <span aria-hidden="true">→</span></a></Button>}
-        </Panel>
+        </Panel>}
       </div>
 
+      {personal && <PersonalAnalysis key={job.id} id={job.id} workspace />}
+      <details className="jl-panel" open={!personal}>
+      <summary>简历草稿、面试练习和行动记录</summary>
       <WorkspaceSections recommended={overview.nextBestAction.href.split("#")[1]} panels={{
         resume: <section className="detail-section" id="resume" tabIndex={-1} aria-labelledby="workspace-resume-heading">
           <h2 id="workspace-resume-heading">岗位简历</h2>
@@ -208,15 +207,16 @@ export default async function ApplicationWorkspacePage({params}: {params: Promis
           <div className="actions"><Link className="button-ghost" href={savedPreparation ? `/agent/results/${encodeURIComponent(savedPreparation.threadId)}` : `/jobs/${encodeURIComponent(job.id)}/prepare`}>{savedPreparation ? "查看本次保存的面试准备事实 →" : "按当前资料查看面试准备事实 →"}</Link></div>
         </section>,
       }} />
+      </details>
 
       <details className="jl-panel jl-workspace-management">
-        <summary>管理投递状态与历史分析</summary>
+        <summary>历史分析与准备记录</summary>
         <div className="jl-inline"><Link href={`/jobs/${encodeURIComponent(job.id)}`}>查看岗位详情</Link></div>
         {savedPreparation && <section className="detail-section">
           <h2>已保存的准备材料</h2>
           <div className="actions"><Link className="button-secondary" href={`/agent/results/${encodeURIComponent(savedPreparation.threadId)}/update`}>核对范围并更新分析</Link><a href={workspacePath("/")}>返回求职工作台</a></div>
           <p>职业资料 v{savedPreparation.preparation.profileVersion} · 来自确认目标时保存的分析，不会在打开工作区时重算。</p>
-          {!savedPreparation.isCurrent && <p className="notice">当前事实已变化。这些历史材料仍可查看，投递结果和行动进度仍可记录；请更新分析后再建立新材料。</p>}
+          {!savedPreparation.isCurrent && <p className="notice">当前事实已变化。这些历史材料仍可查看，行动进度仍可记录；请更新分析后再建立新材料。</p>}
           <Link href={`/agent/results/${encodeURIComponent(savedPreparation.threadId)}`}>打开原始分析、差距与完整准备材料</Link>
         </section>}
 
@@ -233,16 +233,10 @@ export default async function ApplicationWorkspacePage({params}: {params: Promis
         <section className="detail-section">
           <h2>当前执行状态</h2>
           <div className="eligibility-groups">
-            <article className="eligibility-result-card"><strong>投递状态</strong><p>{statusLabel[overview.workspace.status] ?? overview.workspace.status}</p></article>
             <article className="eligibility-result-card"><strong>岗位简历</strong><p>{overview.resumeStatus === "reviewed" ? "已人工审核" : overview.resumeStatus === "not_started" ? "尚未开始" : "草稿待审核"}</p></article>
             <article className="eligibility-result-card"><strong>行动事项</strong><p>{overview.actionOpen} 项待完成 / 共 {overview.actionTotal} 项</p></article>
             <article className="eligibility-result-card"><strong>真实经历</strong><p>{overview.evidencePendingConfirmation} 项待确认 / {overview.evidenceConfirmed} 项已确认</p></article>
           </div>
-          <ApplicationStatusControls
-            workspaceId={id}
-            actorId={overview.workspace.actorId}
-            currentStatus={overview.workspace.status}
-          />
         </section>
 
       </details>

@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.application.career_context.models import EvidenceDetail
 from app.application.eligibility import (
     EligibilityDecision,
     JobEligibilityResult,
@@ -32,6 +33,8 @@ from app.application.semantic_match import (
     SemanticMatchVerdict,
 )
 from app.db.base import Base
+from app.application.semantic_match.authorized import include_confirmed_examples
+from app.application.semantic_match.call_boundary import semantic_input_payload, semantic_requirement_input
 from app.db.models import TraceSpanORM
 from app.domain.career_context import EvidenceType
 from app.domain.job_requirements import RequirementImportance, RequirementType
@@ -113,6 +116,36 @@ def _related_retrieval() -> JobEvidenceRetrievalResult:
     )
 
 
+def test_personal_match_sees_later_projects_once_and_scopes_education() -> None:
+    hits = _related_retrieval()
+    empty = replace(hits.requirements[0], candidates=())
+    school = replace(empty, type=RequirementType.EDUCATION, requirement_id="education")
+    jobs = tuple(EvidenceDetail(str(i), str(i), EvidenceType.PROJECT, f"独立完成项目{i}", "resume")
+                 for i in range(8))
+    degree = EvidenceDetail("d", "degree", EvidenceType.EDUCATION, "软件工程本科", "resume")
+    retrieved = include_confirmed_examples(
+        replace(hits, requirements=(empty, replace(empty, requirement_id="other"), school, *hits.requirements)),
+        (*jobs, degree),
+    )
+    first, second, education, direct = retrieved.requirements
+    assert [c.evidence_id for c in first.candidates] == [j.id for j in jobs]
+    assert all(c.relevance_tier == EvidenceRelevanceTier.RELATED for c in first.candidates)
+    assert [c.evidence_id for c in education.candidates] == ["d"]
+    assert direct.candidates[0] == hits.requirements[0].candidates[0]
+    assert [c.evidence_id for c in direct.candidates[1:]] == [j.id for j in jobs]
+    assert retrieved.candidate_count == 26
+    item = _eligibility().requirements[0]
+    payload = semantic_input_payload(tuple(
+        semantic_requirement_input(replace(item, requirement_id=r.requirement_id), r.candidates)
+        for r in (first, second, education)
+    ))
+    assert payload["evidence"]["7"]["summary"] == jobs[-1].summary
+    assert str(payload).count(jobs[-1].summary) == 1
+    assert payload["requirements"][2]["relatedIds"] == ["d"]
+    assert payload["requirements"][0]["directIds"] == []
+    assert payload["requirements"][0]["relatedIds"] == [j.id for j in jobs]
+
+
 def _workflow(
     factory: sessionmaker[Session],
     matcher: AbstractSemanticMatcher,
@@ -165,14 +198,14 @@ def test_related_mcp_evidence_can_be_partial_but_cannot_override_blocked(
     assert result.assessments[0].profile_fact_refs == ()
     assert result.provider_calls == 1
     assert result.trace_runs_created == 1
-    assert result.prompt_version == "semantic-match-v5"
+    assert result.prompt_version == "semantic-match-v8"
     assert result.trace_run_id is not None
 
     with session_factory() as session:
         trace = session.get(TraceSpanORM, result.trace_run_id)
         assert trace is not None
         assert trace.capability == "semantic_match"
-        assert trace.prompt_version == "semantic-match-v5"
+        assert trace.prompt_version == "semantic-match-v8"
         assert trace.output["assessments"][0]["verdict"] == "partial"
         assert trace.input_refs["jobId"] == "job_1"
         assert trace.input_refs["candidateEvidenceIds"] == ["ev_tools"]
@@ -199,6 +232,57 @@ class _OverclaimingMatcher(AbstractSemanticMatcher):
             ),
             model=self.model_name,
         )
+
+
+@pytest.mark.parametrize(("status", "expected"), [
+    (RequirementFitStatus.MATCHED, SemanticMatchVerdict.MATCHED),
+    (RequirementFitStatus.CONDITIONAL, SemanticMatchVerdict.PARTIAL),
+    (RequirementFitStatus.MISSING, SemanticMatchVerdict.NOT_MATCHED),
+])
+def test_personal_indirect_claims_are_capped_without_overriding_verified_facts(session_factory, status, expected):
+    confirmed = ("ev_tools",) if status is RequirementFitStatus.MATCHED else ()
+    eligible = _eligibility(status=status, evidence_ids=confirmed)
+    group = _related_retrieval()
+    requirement = replace(eligible.requirements[0], type=RequirementType.EDUCATION, original_text="软件工程本科")
+    degree = replace(group.requirements[0].candidates[0], evidence_type=EvidenceType.EDUCATION, summary="软件工程本科")
+    candidates = replace(group.requirements[0], type=requirement.type, candidates=(degree,))
+    result = _workflow(session_factory, _OverclaimingMatcher()).execute(
+        eligibility=replace(eligible, requirements=(requirement,)),
+        evidence=replace(group, requirements=(candidates,)), assess_all=True,
+    )
+    row, = result.assessments
+    assert row.verdict is expected
+    assert row.evidence_ids == (() if status is RequirementFitStatus.MISSING else ("ev_tools",))
+    assert row.source.value == ("provider" if status is RequirementFitStatus.CONDITIONAL else "deterministic")
+    assert "close enough" not in row.reason
+    with session_factory() as session:
+        trace = session.get(TraceSpanORM, result.trace_run_id)
+        assert trace.error is None and trace.output["assessments"][0]["verdict"] == "matched"
+
+
+def test_personal_review_keeps_citations_scoped_and_rejects_unknown_even_for_verified_facts():
+    eligibility = _eligibility(status=RequirementFitStatus.CONDITIONAL)
+    candidate = replace(_related_retrieval().requirements[0].candidates[0], relevance_tier=EvidenceRelevanceTier.DIRECT)
+    inputs = (semantic_requirement_input(eligibility.requirements[0], (candidate,)),)
+
+    def review(reason, ids=("ev_tools",)):
+        output = SemanticMatchOutput((SemanticMatchAssessmentOutput(
+            "req_mcp", SemanticMatchVerdict.MATCHED, ids, reason,
+        ),))
+        return SemanticMatchWorkflow.review_assessments(
+            eligibility=eligibility, provider_inputs=inputs, output=output, assess_all=True,
+        )["req_mcp"]
+
+    assert review("E01 已实现工具调用。").reason == "已实现工具调用。"
+    hidden = review("E02 已经全面达标。")
+    assert hidden.verdict is SemanticMatchVerdict.PARTIAL and "达标" not in hidden.reason
+    mixed = review("E01 已实现工具调用；E01 和 E02 证明有两年经验。已达标。")
+    assert mixed.verdict is SemanticMatchVerdict.PARTIAL
+    assert mixed.reason.startswith("已实现工具调用。") and "缺少对应引用" in mixed.reason
+    assert not any(word in mixed.reason for word in ("E01", "E02", "两年", "达标"))
+    eligibility = _eligibility(status=RequirementFitStatus.MATCHED, evidence_ids=("ev_tools",))
+    with pytest.raises(InvalidSemanticMatcherOutputError, match="outside retrieved candidates"):
+        review("模型引用了错误的经历。", ("unknown",))
 
 
 def test_related_only_evidence_cannot_be_promoted_to_matched_even_if_provider_overclaims(

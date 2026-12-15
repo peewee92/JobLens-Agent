@@ -27,7 +27,7 @@ test("workbench uses canonical historical analysis and workspace links, never a 
   assert.match(html, /事实已变化/);
   assert.match(html, /href="\/agent\/results\/run%20a"/);
   assert.match(html, /href="\/applications\/w1"/);
-  assert.match(html, /已投递/);
+  assert.doesNotMatch(html, /已投递|投递状态/);
   assert.match(html, /完成了一项准备行动/);
   assert.doesNotMatch(html, /href="\/gaps/);
 });

@@ -1,7 +1,9 @@
 "use client";
 
+import {callFailure, recoverableDraft} from "@/lib/personal-analysis";
+import {connection, ModelDialog} from "./personal-model";
 import {workspaceFetch} from "@/lib/workspace-path";
-import {DragEvent, FormEvent, useRef, useState} from "react";
+import {DragEvent, FormEvent, useEffect, useRef, useState} from "react";
 
 import type {
   ApiErrorBody,
@@ -13,7 +15,7 @@ import {Button} from "@/components/ui/button";
 import {FilePicker} from "@/components/ui/file-picker";
 import {PendingIndicator} from "@/components/ui/pending-indicator";
 import {ActionFeedback} from "@/components/ui/patterns";
-import {validateResumeFile} from "@/lib/resume-files";
+import {isResumeText, validateResumeFile} from "@/lib/resume-files";
 import {userFacingApiError} from "@/lib/user-facing-errors";
 
 type ProposalState = {
@@ -50,6 +52,7 @@ async function apiMessage(response: Response, selectedFile = false): Promise<str
 
 export function ResumeProposalPanel({
   byok = false,
+  personal = false,
   localProfileModel = null,
   onProposalReady,
   onApply,
@@ -60,6 +63,7 @@ export function ResumeProposalPanel({
   disabled = false,
 }: {
   byok?: boolean;
+  personal?: boolean;
   localProfileModel?: boolean | null;
   onProposalReady: (proposal: ProfileExtractionProposal) => boolean;
   onApply: (proposal: ProfileExtractionProposal) => void;
@@ -69,8 +73,9 @@ export function ResumeProposalPanel({
   hideManualEntry?: boolean;
   disabled?: boolean;
 }) {
-  const authorizeModel = byok || localProfileModel === true;
-  const unavailable = localProfileModel === false;
+  const [connect, setConnect] = useState(false);
+  const authorizeModel = personal || byok || localProfileModel === true;
+  const unavailable = !personal && localProfileModel === false;
   const [callPlan, setCallPlan] = useState<{
     planDigest: string; model: string; destination?: string; maxProviderCalls: number; maxOutputTokens: number;
   } | null>(null);
@@ -81,22 +86,33 @@ export function ResumeProposalPanel({
   const [resumeText, setResumeText] = useState("");
   const [resumeFile, setResumeFile] = useState<File | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [usage, setUsage] = useState("");
   const [proposal, setProposal] = useState<ProfileExtractionProposal | null>(null);
   const [proposalApplied, setProposalApplied] = useState(false);
   const [state, setState] = useState<ProposalState>({kind: "idle", message: ""});
+  const [lastDraft, setLastDraft] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!personal) return;
+    let active = true;
+    void connection().then(session => {
+      if (active) setLastDraft(recoverableDraft(session));
+    }).catch(() => {}); // A missing receipt must not block manual entry.
+    return () => { active = false; };
+  }, [personal]);
 
   function selectResumeFile(file: File | null) {
     if (inFlight.current || disabled || pendingAction) return;
     setSource("file");
     setCallPlan(null); setPendingAction(null);
-    setProposal(null);
+    setProposal(null); setUsage("");
     setProposalApplied(false);
     if (!file) {
       setResumeFile(null);
       setState({kind: "idle", message: ""});
       return;
     }
-    const validationError = validateResumeFile(file);
+    const validationError = validateResumeFile(file, personal);
     if (validationError) {
       setResumeFile(null);
       setState({kind: "error", message: validationError});
@@ -114,7 +130,7 @@ export function ResumeProposalPanel({
     const files = event.dataTransfer.files;
     if (files.length !== 1) {
       setCallPlan(null); setPendingAction(null);
-      setProposal(null);
+      setProposal(null); setUsage("");
       setProposalApplied(false);
       setResumeFile(null);
       setState({kind: "error", message: "一次请只拖入 1 个 PDF 或 DOCX 文件。"});
@@ -140,18 +156,23 @@ export function ResumeProposalPanel({
     });
   }
 
-  async function propose(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function propose(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
     if (inFlight.current || disabled || unavailable || pendingAction || resumeText.trim().length < 50) return;
     inFlight.current = true;
     setSource("text");
     setCallPlan(null); setPendingAction(null);
-    setProposal(null);
+    setProposal(null); setUsage("");
     setProposalApplied(false);
     setState({kind: "submitting", message: "正在整理你的简历…"});
     try {
       if (authorizeModel) {
-        const r = await workspaceFetch(byok ? "/api/byok/profile-call-plan" : "/api/local/profile-model/plan", {method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({resumeText})});
+        if (personal && !(await connection()).connected) {
+          setConnect(true);
+          setState({kind:"idle", message:"请先连接模型，简历内容仍保留。"});
+          return;
+        }
+        const r = await workspaceFetch(personal ? "/api/ai/profile-plan" : byok ? "/api/byok/profile-call-plan" : "/api/local/profile-model/plan", {method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({resumeText})});
         if (!r.ok) { setState({kind: "error", message: await apiMessage(r)}); return; }
         setCallPlan(await r.json()); setPendingAction(null);
         setState({kind: "idle", message: "请核对下方调用计划；尚未发送模型请求。"}); return;
@@ -169,10 +190,12 @@ export function ResumeProposalPanel({
     }
   }
 
-  async function finishModelResponse(response: Response) {
+  async function finishModelResponse(response: Response, requestedId = pendingAction) {
     const record = await response.json();
     if (response.ok && record.status === "failed") {
-      setState({kind: "error", message: record.errorCode === "provider_payment_required"
+      setState({kind: "error", message: personal && record.responseStatus ? callFailure(record) : record.errorCode === "provider_model_or_endpoint_missing"
+        ? "找不到模型或接口，请在账号设置中检查服务地址、模型名称与请求协议。"
+        : record.errorCode === "provider_payment_required"
         ? "模型服务余额或计费不可用，没有得到草稿。可手填经历，或解决计费后重新授权。"
         : record.errorCode === "provider_destination_rejected"
           ? "模型地址未通过本机网络检查，简历没有发出。可先手动填写，或检查网络后重新查看调用计划。"
@@ -182,13 +205,21 @@ export function ResumeProposalPanel({
       setCallPlan(null); setPendingAction(null);
       return;
     }
+    if (personal && !response.ok && response.status < 500) {
+      setState({kind:"error",message:record.error?.message || "请重新核对本次连接与授权。"});
+      setCallPlan(null); setPendingAction(null); return;
+    }
     if (!response.ok || record.status !== "completed" || !record.result) throw new Error();
     await acceptResponse(new Response(JSON.stringify(record.result), {status:200}));
+    if (personal) {
+      setLastDraft(record.actionId);
+      setUsage(`${record.model} · ${record.actionId !== requestedId ? "已复用原结果" : "解析记录"} · 输入 / 输出用量：${record.inputTokens ?? "未知"} / ${record.outputTokens ?? "未知"}`);
+    }
     setCallPlan(null); setPendingAction(null);
   }
 
   function unknownResult() {
-    setState({kind:"error", message: byok
+    setState({kind:"error", message: byok || personal
       ? "还未确认这次请求的结果。可以只查看处理结果，不会再发送简历或重复扣费；也可以先手动填写。"
       : "还未确认这次请求的结果。本地简历服务暂不提供结果查询，无法确定是否已计费。没有自动重试，也没有自动保存职业背景。"});
   }
@@ -200,19 +231,22 @@ export function ResumeProposalPanel({
     setPendingAction(id);
     setState({kind:"submitting", message:"正在使用你的模型整理背景…"});
     try {
-      await finishModelResponse(await workspaceFetch(byok ? "/api/byok/profile-calls" : "/api/local/profile-model/calls", {method:"POST", headers:{"Content-Type":"application/json"},
+      await finishModelResponse(await workspaceFetch(personal ? "/api/ai/profile-calls" : byok ? "/api/byok/profile-calls" : "/api/local/profile-model/calls", {method:"POST", headers:{"Content-Type":"application/json"},
         body:JSON.stringify({actionId:id, planDigest:callPlan.planDigest, confirmed:true, maxProviderCalls:1,
-          ...(acknowledgedPrior.current ? {acknowledgedPriorRequestId: acknowledgedPrior.current} : {})})}));
+          ...(acknowledgedPrior.current ? {acknowledgedPriorRequestId: acknowledgedPrior.current} : {})})}), id);
     } catch { unknownResult(); }
     finally { inFlight.current = false; }
   }
 
-  async function checkResult() {
-    if (!byok || !pendingAction || inFlight.current) return;
+  async function checkResult(action = pendingAction) {
+    if ((!byok && !personal) || !action || disabled || inFlight.current) return;
     inFlight.current = true;
     setState({kind:"submitting", message:"正在查看结果；不会重新发送简历…"});
-    try { await finishModelResponse(await workspaceFetch(`/api/byok/profile-calls/${encodeURIComponent(pendingAction)}`)); }
-    catch { unknownResult(); }
+    try { await finishModelResponse(await workspaceFetch(`/api/${personal ? "ai" : "byok"}/profile-calls/${encodeURIComponent(action)}`, {cache:"no-store"})); }
+    catch {
+      if (pendingAction) unknownResult();
+      else setState({kind:"error", message:"暂时无法读取原草稿。没有发送新请求。"});
+    }
     finally { inFlight.current = false; }
   }
 
@@ -222,16 +256,31 @@ export function ResumeProposalPanel({
     inFlight.current = true;
     setSource("file");
     setCallPlan(null); setPendingAction(null);
-    setProposal(null);
+    setProposal(null); setUsage("");
     setProposalApplied(false);
     setState({kind: "submitting", message: "正在读取文件并整理你的简历…"});
     const form = new FormData();
     form.set("file", resumeFile, resumeFile.name);
     try {
-      const response = await workspaceFetch(authorizeModel ? "/api/local/profile-model/file-plan" : "/api/profile-proposals/file", {
+      if (personal && isResumeText(resumeFile.name)) {
+        const text = new TextDecoder("utf-8", {fatal:true}).decode(await resumeFile.arrayBuffer());
+        if (!text.trim() || text.includes("\0")) throw new Error("invalid text");
+        setSource("text");
+        setResumeText(text);
+        setState({kind:"idle", message:"已在浏览器读取原文。可以先删去联系方式，再点击 AI 解析简历。"});
+        return;
+      }
+      const response = await workspaceFetch(personal ? "/api/ai/resume-text" : authorizeModel ? "/api/local/profile-model/file-plan" : "/api/profile-proposals/file", {
         method: "POST",
         body: form,
       });
+      if (personal && response.ok) {
+        const {resumeText: text} = await response.json();
+        setSource("text");
+        setResumeText(text);
+        setState({kind:"idle", message:"已读取文字，请核对后点击 AI 解析简历。尚未调用模型。"});
+        return;
+      }
       if (authorizeModel && response.ok) {
         setCallPlan(await response.json());
         setState({kind: "idle", message: "已在本机读取文件；尚未发送给模型。"});
@@ -251,7 +300,7 @@ export function ResumeProposalPanel({
     : state.message && <ActionFeedback tone={state.kind === "error" ? "danger" : "info"}>{state.message}</ActionFeedback>;
 
   return (
-    <section className="panel proposal-panel" aria-labelledby="resume-proposal-title">
+    <section className="panel proposal-panel stack-md" aria-labelledby="resume-proposal-title">
       <div className="section-heading-row">
         <div>
           <p className="eyebrow">第 1 步 · {byok ? "添加简历文字" : "上传简历"}</p>
@@ -260,7 +309,7 @@ export function ResumeProposalPanel({
         <span className="version-badge">自动填草稿 · 不自动保存</span>
       </div>
       <p className="muted-copy">
-        {byok
+        {personal ? "上传简历文件或直接粘贴文字。先核对原文，再由你决定是否交给模型解析。" : byok
           ? "你可以粘贴简历文字。确认调用后，内容才会发送给你选择的模型服务。"
           : authorizeModel
             ? "支持 5 MiB 内、可选中文字的 PDF 或 DOCX。文件在本机读取；只有确认调用后，提取出的文本才会发送给模型服务。"
@@ -269,7 +318,12 @@ export function ResumeProposalPanel({
               : "先读取文件生成待核对的草稿，不会直接保存到职业资料。"}
       </p>
 
-      {!byok && !unavailable && <form className="proposal-file-form" method="post" onSubmit={proposeFile}>
+      {personal && lastDraft && !proposal && !resumeFile && !resumeText && !callPlan && !pendingAction &&
+        <div className="jl-inline">
+          <Button variant="secondary" disabled={busy || disabled} onClick={() => void checkResult(lastDraft)}>恢复上次解析草稿</Button>
+          <small>仅读取本次连接中的原始结果，不包含手动修改，不会再次收费。</small>
+        </div>}
+      {!byok && !unavailable && <form className="proposal-file-form stack-sm" method="post" onSubmit={proposeFile}>
         <div
           className={`file-field compact-file-field drop-file-field${isDraggingFile ? " is-dragging" : ""}`}
           onDragEnter={(event) => {
@@ -284,8 +338,8 @@ export function ResumeProposalPanel({
           onDragLeave={() => setIsDraggingFile(false)}
           onDrop={dropResumeFile}
         >
-          <FilePicker title="上传 PDF 或 DOCX" hint={isDraggingFile ? "松开即可添加文件" : "拖到这里或选择文件 · 最大 5 MiB · 需要可选中的文字"}
-            accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          <FilePicker title={personal ? "上传 PDF、DOCX、Markdown 或 TXT" : "上传 PDF 或 DOCX"} hint={isDraggingFile ? "松开即可添加文件" : "拖到这里或选择文件 · 最大 5 MiB · 需要可选中的文字"}
+            accept={personal ? ".pdf,.docx,.md,.txt" : ".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
             disabled={busy || disabled || !!pendingAction} invalid={source === "file" && state.kind === "error" && !resumeFile}
             file={resumeFile} onSelect={selectResumeFile} />
         </div>
@@ -295,15 +349,15 @@ export function ResumeProposalPanel({
             type="submit"
             disabled={busy || disabled || !!pendingAction || !resumeFile}
           >
-            {state.kind === "submitting" ? "处理中…" : authorizeModel ? "读取文件，查看模型调用计划" : "整理这份简历"}
+            {state.kind === "submitting" ? "处理中…" : personal ? "读取简历文字" : authorizeModel ? "读取文件，查看模型调用计划" : "整理这份简历"}
           </button>
         </div>
         {source === "file" && !(callPlan && pendingAction) ? feedback : null}
       </form>}
 
-      {!unavailable && <details className="resume-text-option" open={byok || undefined}>
-        <summary>{byok ? "粘贴简历文字" : "也可以粘贴简历文字"}</summary>
-      <form method="post" onSubmit={propose}>
+      {!unavailable && <details className="resume-text-option" open={byok || (personal && source === "text") || undefined}>
+        <summary>{personal ? "查看或粘贴简历文字" : byok ? "粘贴简历文字" : "也可以粘贴简历文字"}</summary>
+      <form className="stack-sm" method="post" onSubmit={propose}>
         <div className="field">
           <label htmlFor="resumeText">简历纯文本</label>
           <textarea
@@ -312,7 +366,7 @@ export function ResumeProposalPanel({
             value={resumeText}
             onChange={(event) => {setResumeText(event.target.value); setCallPlan(null); setPendingAction(null);}}
             rows={10}
-            maxLength={byok ? 12000 : 30000}
+            maxLength={byok || personal ? 12000 : 30000}
             placeholder="粘贴简历或项目经历文本。"
           />
         </div>
@@ -320,17 +374,20 @@ export function ResumeProposalPanel({
           <button
             className="button"
             type="submit"
-            disabled={busy || disabled || !!pendingAction || resumeText.trim().length < 50}
+            disabled={busy || disabled || !!pendingAction || resumeText.trim().length < 50 || (personal && resumeText.trim().length > 12000)}
           >
-            {state.kind === "submitting" ? "整理中…" : (authorizeModel ? "查看模型调用计划" : "整理这段简历文本")}
+            {state.kind === "submitting" ? "整理中…" : (personal ? "AI 解析简历" : authorizeModel ? "查看模型调用计划" : "整理这段简历文本")}
           </button>
-          <span className="muted-copy">{resumeText.trim().length} / {byok ? 12000 : 30000} 字符</span>
+          <span className="muted-copy">{resumeText.trim().length} / {byok || personal ? 12000 : 30000} 字符</span>
         </div>
         {source === "text" && !(callPlan && pendingAction) ? feedback : null}
       </form>
       </details>}
 
-      {callPlan && <section className="notice" aria-label="确认本次模型调用">
+      {usage && <p className="muted-copy">{usage}</p>}
+      {personal && resumeText.length > 12000 && <p role="alert">文字超出 12000 字，请先精简后再解析。</p>}
+      {connect && <ModelDialog onClose={() => setConnect(false)} onSaved={() => { setConnect(false); void propose(); }} />}
+      {callPlan && <section className="notice stack-sm" aria-label="确认本次模型调用">
         <h3>确认本次模型调用</h3>
         <p>简历文本将发给 {callPlan.destination ? `${callPlan.destination} 的 ` : ""}{callPlan.model}。最多发送 {callPlan.maxProviderCalls} 次，最多输出 {callPlan.maxOutputTokens} 个模型计量单位；费用由模型账户承担，此处不估价。</p>
         {acknowledgedPrior.current && !pendingAction && <p>上一次请求结果仍未确认，可能已产生费用；以下授权仅用于新请求。</p>}
@@ -343,7 +400,7 @@ export function ResumeProposalPanel({
         </div> : <>
           {feedback}
           {!busy && <div className="jl-inline">
-            {byok && <Button onClick={checkResult}>查看处理结果</Button>}
+            {(byok || personal) && <Button onClick={() => void checkResult()}>查看处理结果</Button>}
             <details>
               <summary>准备发起新请求</summary>
               <p>上次请求可能已产生费用。新请求需要重新查看内容和次数，再明确授权。</p>
@@ -366,7 +423,7 @@ export function ResumeProposalPanel({
       </div>}
 
       {proposal ? (
-        <div className="proposal-result">
+        <div className="proposal-result stack-md">
           {proposalApplied && <button className="button" type="button" onClick={onReviewDraft}>去核对并保存职业背景</button>}
           <details className="resume-draft-sources" open={proposalApplied ? undefined : true}>
             <summary>查看这份草稿与简历原文依据</summary>
@@ -404,6 +461,7 @@ export function ResumeProposalPanel({
             </section>
           </div>
 
+          </details>
           {proposal.warnings.length ? (
             <div className="notice">
               <strong>请重点检查</strong>
@@ -415,7 +473,6 @@ export function ResumeProposalPanel({
             </div>
           ) : null}
 
-          </details>
           {!proposalApplied && (
             <button
               className="button-secondary"

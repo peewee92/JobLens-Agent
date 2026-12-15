@@ -27,7 +27,7 @@ WORKSPACE_ROUTERS = (
 )
 
 
-def create_private_app(workspaces: Mapping[str, DatabaseContext], secret: bytes) -> FastAPI:
+def create_private_app(workspaces: Mapping[str, DatabaseContext], secret: bytes, *, provision=None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     register_exception_handlers(app)
     for module in WORKSPACE_ROUTERS:
@@ -43,5 +43,7 @@ def create_private_app(workspaces: Mapping[str, DatabaseContext], secret: bytes)
         return JSONResponse({"error": {"code": "request_validation_error",
                                       "message": "资料格式不正确，请返回页面核对。"}}, status_code=422)
 
-    app.add_middleware(PrivateWorkspaceBoundary, workspaces=workspaces, secret=secret)
+    from app.byok.product import install_product
+    install_product(app, cloud=True)
+    app.add_middleware(PrivateWorkspaceBoundary, workspaces=workspaces, secret=secret, provision=provision)
     return app

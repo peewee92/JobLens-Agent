@@ -32,8 +32,21 @@
 .jl-panel > :first-child { margin-block-start: 0; }
 .jl-panel > :last-child { margin-block-end: 0; }
 .jl-panel h2, .jl-panel h3 { line-height: 1.35; }
-.jl-section-stack { display: grid; gap: var(--jl-space-6); }
-.jl-section-stack > * { min-width: 0; }
+/* The container owns vertical rhythm, including conditional alerts and actions. */
+:is(.stack-sm, .stack-md, .stack-lg, .jl-section-stack):not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--jl-space-6);
+  align-content: start;
+}
+.stack-sm:not([hidden]) { gap: var(--jl-space-3); }
+.stack-md:not([hidden]) { gap: var(--jl-space-4); }
+:is(.stack-sm, .stack-md, .stack-lg, .jl-section-stack) > * { min-width: 0; }
+:is(.stack-sm, .stack-md, .stack-lg, .jl-ai-flow, .jl-private-sign-in) > :is(h1,h2,h3,p,ol,ul,.notice,.success-box,.inline-error) { margin-block: 0; }
+:is(.stack-sm, .stack-md, .stack-lg) > :is(button, a) { justify-self: start; }
+.jl-workbench > .muted-copy { margin: 0; }
+.notice + #recommendation-coverage, #recommendation-coverage .notice + .job-list { margin-block-start: var(--jl-space-6); }
+#recommendation-coverage .feedback-reason-option + .actions { margin-block-start: var(--jl-space-3); }
 .jl-inline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--jl-space-2) var(--jl-space-4); }
 .jl-text-link { color: var(--brand-dark); text-decoration: underline; text-underline-offset: 3px; }
 .jl-workbench-focus { background: var(--brand-soft); border-color: var(--line-strong); }
@@ -55,6 +68,10 @@
 [data-jl-button="secondary"] { color: var(--ink); }
 [data-jl-button="subtle"] { color: var(--brand-dark); }
 .jl-profile-readiness { margin-block-end: var(--jl-space-4); }
+.profile-review-hero > .field { margin-block-start: var(--jl-space-4); }
+.field > :is(input,select,textarea) + .muted-copy { margin-block-start: var(--jl-space-2); }
+.profile-layout > details > .proposal-panel { padding: 0; border: 0; box-shadow: none; }
+.proposal-panel :is(.proposal-item, .proposal-grid) { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 480px) {
   .proposal-panel .section-heading-row { display: grid; justify-content: stretch; gap: var(--jl-space-2); }
   .proposal-panel .section-heading-row .version-badge { justify-self: start; }
@@ -203,6 +220,7 @@
 .jl-workspace-body { min-width: 0; overflow-wrap: anywhere; }
 .jl-workspace-body > .jl-job-outline { margin-block-start: 0; }
 .jl-workspace-list { margin: 0; padding: 0; list-style: none; }
+.jl-panel + .jl-pager { margin-block-start: var(--jl-space-4); }
 .jl-workspace-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--jl-space-2) var(--jl-space-4); }
 .jl-workspace-list li + li { border-block-start: 1px solid var(--line); margin-block-start: var(--jl-space-3); padding-block-start: var(--jl-space-3); }
 .jl-workspace-list p { color: var(--ink-soft); margin: .25rem 0 0; }
@@ -244,7 +262,7 @@
 }
 
 /* Record browsing: keep filters, results and pagination aligned to the same grid. */
-.jl-job-catalog, .jl-job-results { margin-block: 0 var(--jl-space-6); }
+.jl-job-add, .jl-job-catalog, .jl-job-results { margin-block: 0 var(--jl-space-6); }
 .jl-job-results { padding-block: 0; }
 .jl-list-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--jl-space-4); margin-bottom: var(--jl-space-4); flex-wrap: wrap; }
 .jl-list-heading h2 { margin: 0 0 .2rem; font-size: 1.25rem; }
@@ -267,6 +285,7 @@
 .jl-job-row { display: grid; gap: var(--jl-space-4); grid-template-columns: minmax(0, 1.6fr) minmax(0, .8fr) minmax(0, 1fr) auto; align-items: center; padding-block: var(--jl-space-4); overflow-wrap:anywhere; }
 .jl-job-row + .jl-job-row { border-top: 1px solid var(--line); }
 .jl-job-name h3 { font-size: 1rem; margin:0; }
+.jl-job-name > .jl-ai-choice { margin-block-end: var(--jl-space-2); }
 .jl-job-name p, .jl-job-source { margin:2px 0 0; color:var(--muted); font-size:.875rem; }
 .jl-job-meta { display: flex; align-items: start; flex-direction: column; gap: var(--jl-space-1); }
 .jl-job-meta strong { font-size: .9rem; }
@@ -313,7 +332,11 @@ main details > summary::after {
 }
 main details[open] > summary::after { transform:rotate(225deg) translate(-2px,-2px); }
 main details > summary:hover { background:var(--soft); }
-main details[open] > summary { background:var(--brand-soft); color:var(--brand-dark); }
+main details[open] > summary { background:var(--brand-soft); color:var(--brand-dark); margin-block-end:var(--jl-space-4); }
+main details[open] > summary + * { margin-block-start: 0; }
+.detail-section + details, .notice + .eligibility-groups,
+.jl-workspace-management > .jl-inline + .detail-section,
+.jl-ai-modal details > .field + .field { margin-block-start: var(--jl-space-4); }
 @media (prefers-reduced-motion:reduce) { main details > summary::after { transition:none; } }
 
 .jl-workspace-header { display:flex; flex-wrap:wrap; align-items:start; justify-content:space-between; gap:var(--jl-space-4); margin-bottom:var(--jl-space-4); }
@@ -322,6 +345,9 @@ main details[open] > summary { background:var(--brand-soft); color:var(--brand-d
 .jl-workspace-next [data-jl-button] { justify-self:start; }
 .jl-workspace-management { margin-bottom:var(--jl-space-4); padding:var(--jl-space-2) var(--jl-space-4); }
 .jl-workspace-management > summary { font-weight:700; }
+.jl-ai-flow + details.jl-panel { margin-block-start: var(--jl-space-6); }
+.jl-workspace-sections .detail-section > .actions,
+.jl-workspace-sections .jl-callout + .muted { margin-block-start: var(--jl-space-4); }
 .jl-workspace-tabs {
   display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:4px; margin-bottom:var(--jl-space-4);
   padding:4px; background:var(--soft); border:1px solid var(--line); border-radius:var(--radius-s);
@@ -438,3 +464,32 @@ main details[open] > summary { background:var(--brand-soft); color:var(--brand-d
   .site-footer > :first-child { grid-column: 1 / -1; }
   .site-footer > span:last-child { grid-column: 2; text-align: end; }
 }
+
+/* Personal analysis and consent share the normal page palette. */
+.jl-ai-modal {
+  width: min(92vw, 32rem);
+  max-height: 90dvh;
+  overflow-y: auto;
+  margin: auto;
+  padding: clamp(18px, 4vw, 32px);
+  border-radius: 18px;
+  border: 1px solid var(--line, #d8ddd9);
+  background: var(--surface, white);
+  color: inherit;
+  box-shadow: 0 24px 90px #11291e38;
+}
+.jl-ai-modal::backdrop { background: #102a2370; }
+.jl-ai-modal label { display: grid; gap: 5px; }
+.jl-ai-modal input, .jl-ai-modal select { width: 100%; min-width: 0; }
+.jl-ai-flow { display: grid; gap: var(--jl-space-4); grid-template-columns: minmax(0, 1fr); min-width: 0; overflow-wrap: anywhere; scroll-margin-top: 80px; }
+.jl-ai-flow details > summary { font-weight: 600; }
+.jl-ai-flow blockquote, .jl-ai-fact { margin: 0; padding: 14px; border-left: 3px solid var(--accent, #23775b); background: #718b800d; }
+.jl-ai-flow ol, .jl-ai-flow ul { padding-inline-start: 22px; }
+.jl-ai-flow li + li { margin-top: 9px; }
+.jl-ai-flow .jl-ai-outline { white-space: pre-wrap; max-height: 18rem; overflow: auto; padding: 12px; }
+.jl-ai-choice { display: flex; gap: 10px; align-items: baseline; }
+.jl-ai-choice input { width: 17px; height: 17px; flex: none; accent-color: var(--accent, #23775b); }
+.jl-ai-flow .jl-ai-fact { margin-block: 12px; }
+.jl-ai-flow .jl-ai-fact p { margin: 6px 0; }
+.jl-ai-flow > .jl-job-results { min-width: 0; }
+.jl-ai-flow [role=alert], .jl-ai-modal [role=alert] { color: #a63c21; }

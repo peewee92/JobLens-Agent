@@ -1,0 +1,5 @@
+{
+  "resume": [{"requirementId":"req1","evidenceId":"ev1","advice":"突出接口维护职责","suggestion":"负责 Python 接口维护与故障定位。"}],
+  "interview": [{"requirementId":"req1","evidenceIds":["ev1"],"question":"如何定位一次接口故障？","focus":"排查思路","outline":"介绍症状、排查过程、验证方式。"}],
+  "checklist": [{"requirementId":"req1","task":"回顾一次故障排查的过程"}]
+}

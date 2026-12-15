@@ -1,5 +1,6 @@
 import {PreferenceCheckList} from "@/components/preference-check-list";
 import Link from "next/link";
+import {personalProduct} from "@/lib/product";
 
 import {EvidenceActionProgress} from "@/components/evidence-action-progress";
 import {RecommendationFeedback} from "@/components/recommendation-feedback";
@@ -74,6 +75,7 @@ export default async function RecommendationsPage({
   searchParams: Promise<SearchParams>;
 }) {
   const params = await searchParams;
+  const personal = personalProduct();
   const focusJobId = typeof params.focusJob === "string" ? params.focusJob : null;
   const focusRequirementId = typeof params.focusRequirementId === "string"
     ? params.focusRequirementId.trim().slice(0, 120) || null
@@ -193,8 +195,7 @@ export default async function RecommendationsPage({
 
   let reviewableJobIds: string[] = [];
   try {
-    const readiness = await fetchMatchReviewReadiness();
-    reviewableJobIds = readiness.reviewableJobIds;
+    if (!personal) reviewableJobIds = (await fetchMatchReviewReadiness()).reviewableJobIds;
   } catch {
     // Existing ranking remains readable even when the refresh readiness check is unavailable.
   }
@@ -305,7 +306,7 @@ export default async function RecommendationsPage({
 
   let coverage = null;
   try {
-    coverage = await fetchRecommendationCoverage();
+    if (!personal) coverage = await fetchRecommendationCoverage();
   } catch {
     // Current recommendations remain usable when the read-only coverage planner is unavailable.
   }
@@ -453,7 +454,8 @@ export default async function RecommendationsPage({
         <p className="eyebrow">优先投递</p>
         <h1>哪些岗位最值得我先投？</h1>
         <p className="lede">
-          用已保存的匹配报告分档整理投递清单。先看优先投入的岗位，再考虑需要核实的挑战岗位。每批按依据排序，不把匹配分数当录用概率。
+          {personal ? "按已保存的匹配报告排序，不调用模型。优先查看有经历支撑的岗位，再核对还不确定的要求。排序不代表录用概率。"
+            : "用已保存的匹配报告分档整理投递清单。先看优先投入的岗位，再考虑需要核实的挑战岗位。每批按依据排序，不把匹配分数当录用概率。"}
         </p>
       </section>
 
@@ -475,14 +477,20 @@ export default async function RecommendationsPage({
 
       {focusJobId && focusJobTitle ? (
         <section className="notice focus-return-banner">
-          <strong>你刚为「{focusJobTitle}」补充了证据</strong>
-          <p>
-            下面已把这个岗位排到重新计算的最前面。重算后，这里会显示它现在是否值得优先投——而不是只停留在之前的硬缺口。
-          </p>
+          <strong>{personal ? `「${focusJobTitle}」的匹配情况` : `你刚为「${focusJobTitle}」补充了证据`}</strong>
+          {personal ? (
+            <p>
+              {focusJobReport ? "排序已采用当前资料对应的报告。" : "更新资料不会自动调用模型。请回到岗位页核对并确认分析，生成新报告后再查看排序。"}
+              {" "}<Link href={`/jobs/${focusJobId}`}>查看岗位 →</Link>
+            </p>
+          ) : (
+            <p>下面已把这个岗位排到重新计算的最前面。重算后，这里会显示它现在是否值得优先投——而不是只停留在之前的硬缺口。</p>
+          )}
           {focusJobReport ? (
             <p className="muted">
               {focusJobNowBlocked
-                ? "重算后仍有明确硬条件或偏好冲突，请检查下面逐项依据；不一定能通过补技能证据解决。"
+                ? (personal ? "当前仍有明确的硬性条件或偏好冲突，请查看下方的逐项依据。"
+                  : "重算后仍有明确硬条件或偏好冲突，请检查下面逐项依据；不一定能通过补技能证据解决。")
                 : `当前分组为「${recommendationGroups[recommendationGroupByType[focusJobReport.report.recommendation]].label}」，不因补充证据就自动提高优先级。`}
             </p>
           ) : null}
@@ -740,7 +748,8 @@ export default async function RecommendationsPage({
       {availableReports.length === 0 ? (
         <section className="empty-state">
           <h2>还没有当前资料版本的完整匹配结果</h2>
-          <p>可以翻页查看其他批次，或重新计算当前输入已准备好的岗位。如果你刚更新过职业资料，旧报告不再用于当前推荐，但仍可从历史中查看。</p>
+          <p>{personal ? "请到「我的岗位」选择感兴趣的岗位，核对后再进行 AI 分析。资料更新前的报告仍保留在历史中，不再参与当前排序。"
+            : "可以翻页查看其他批次，或重新计算当前输入已准备好的岗位。如果你刚更新过职业资料，旧报告不再用于当前推荐，但仍可从历史中查看。"}</p>
           <div className="actions">
             <Link className="button-secondary" href="/jobs">查看岗位</Link>
             <Link className="button-ghost" href="/profile?next=/recommendations#profile-evidence">检查我的背景</Link>
@@ -748,7 +757,7 @@ export default async function RecommendationsPage({
         </section>
       ) : null}
 
-      <RecommendationRefresh
+      {!personal && <RecommendationRefresh
         jobIds={recomputeJobIds}
         focusJobId={focusJobId}
         focusJobTitle={focusJobTitle}
@@ -761,7 +770,7 @@ export default async function RecommendationsPage({
         returnLabel={returnPrepareJobId && returnPrepareJobId === focusJobId
           ? "回到申请准备查看更新后的清单"
           : undefined}
-      />
+      />}
 
       {availableReports.length > 0 && reportGroups.priority.length === 0 ? (
         <section className="notice">
@@ -1147,7 +1156,7 @@ export default async function RecommendationsPage({
       <section className="notice product-trust-note">
         <strong>排序依据是什么？</strong>
         <p>
-          先看硬条件是否通过，再看已有经历对岗位要求的证据支撑，最后只在同一推荐等级里参考你的求职偏好；同为 blocked 时，再用明确硬缺口数量帮助安排核实顺序。没有完整 MatchReport 的岗位不会被偷偷猜一个名次。
+          先看是否符合硬性条件，再看哪些岗位要求有经历支撑。同一推荐等级内会参考你的求职偏好。对于暂不建议的岗位，还会考虑已确认的硬性条件冲突数量。没有完整匹配报告的岗位不参与排序。
         </p>
       </section>
     </>

@@ -11,7 +11,7 @@ const render = (isUpdate: boolean, isCurrent = true) => renderToStaticMarkup(Rea
 test("update results explain explicit application and preservation of history", () => {
   const html = render(true);
   assert.match(html, /保存新分析不会自动更改工作区/);
-  assert.match(html, /已有投递状态、历史材料和行动进度会保留/);
+  assert.match(html, /历史材料和行动进度会保留/);
   assert.match(html, /应用新分析到工作区（1 个岗位）/);
   assert.match(html, /不会调用模型或自动投递/);
 });

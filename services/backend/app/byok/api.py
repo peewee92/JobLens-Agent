@@ -1,12 +1,13 @@
 """Session-owned BYOK connection and explicit, idempotent single-call commands."""
 from hashlib import sha256
+from urllib.parse import urlsplit
 import json
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 import httpx
 from app.byok.context import ConnectionInput, current_model
 from app.byok.calls import OnceTransport, execution
-from app.byok.transport import ProviderDestinationRejected, validate_url
+from app.byok.transport import DEEPSEEK_HOST, ProviderDestinationRejected, validate_url
 from app.demo.sessions import DemoError
 
 router = APIRouter()
@@ -48,8 +49,13 @@ def put_connection(value: ConnectionInput):
     s = state()
     try:
         value.baseUrl = validate_url(value.baseUrl)
+    except ProviderDestinationRejected:
+        raise DemoError("model_address_invalid", 422, "服务地址无法解析到可用的公网地址，请检查域名和网络代理。尚未验证密钥。") from None
     except ValueError:
         raise DemoError('model_address_invalid', 422, '请填写可解析到公网的 HTTPS 模型地址，不支持内网、跳转或 URL 内嵌凭证。')
+    if s.seed == "personal" and urlsplit(value.baseUrl).hostname == DEEPSEEK_HOST:
+        if urlsplit(value.baseUrl).path not in ("", "/v1") or value.apiStyle != "chat_completions":
+            raise DemoError("model_protocol_invalid", 422, "DeepSeek 请填写 https://api.deepseek.com，并选择 Chat Completions 协议。")
     with s.lock:
         if s.busy:
             raise DemoError('model_busy', 409, '操作进行中，暂不能更换模型连接。')
@@ -133,7 +139,9 @@ def execute_for(s, kind, command):
             if old[0] != identity:
                 raise DemoError('call_conflict', 409, '请求标识已用于其他操作。')
             return old[1]
-        prior = next((r for ident, r in reversed(list(s.calls.values())) if ident[0] == kind and r['status'] in ('running', 'uncertain')), None)
+        prior = next((r for ident, r in reversed(list(s.calls.values())) if ident[0] == kind), None)
+        if prior and prior['status'] not in ('running', 'uncertain'):
+            prior = None
         if prior and command.acknowledgedPriorRequestId != prior['actionId']:
             raise DemoError('prior_request_uncertain', 409, '上次请求结果未知，请先查询并明确确认已有费用风险，不会自动重新调用。')
         if not command.confirmed or command.maxProviderCalls != 1:
@@ -141,8 +149,17 @@ def execute_for(s, kind, command):
         stored = s.plans.get(command.planDigest)
         if not stored or stored[0]['version'] != s.version or stored[0]['kind'] != kind:
             raise DemoError('model_plan_stale', 409, '配置或输入已变化，请重新查看调用计划。')
-        if len(s.calls) >= 20:
+        if len(s.calls) >= 20 and s.seed != "personal":
             raise DemoError('call_limit', 429, '会话调用记录已达上限，请导出资料后重新开始。')
+        if s.seed == "personal":
+            # A second click with another action id must obtain fresh consent.
+            s.plans.pop(command.planDigest)
+            for previous, saved in s.calls.values():
+                if previous[0:2] == identity[0:2] and saved["status"] == "completed":
+                    # Same input, connection and model. Reuse its original receipt, not a second charge.
+                    return saved
+            if len(s.calls) >= 20:
+                s.calls.pop(next(iter(s.calls)))
         p, text = stored
         record = dict(kind=kind, actionId=command.actionId, status='running', model=p['model'], connectionVersion=s.version,
                       attempts=0, inputTokens=None, outputTokens=None, responseStatus=None,
@@ -159,7 +176,7 @@ def execute_for(s, kind, command):
                     extractor = OpenAIProfileExtractor(api_key=c.apiKey.get_secret_value(), model=p['model'],
                         base_url=c.baseUrl, api_style=c.apiStyle, max_completion_tokens=p['maxOutputTokens'], enable_thinking=c.enableThinking, client=client)
                     result = ProposeProfileFromResumeWorkflow(
-                        extractor, get_trace_uow_factory(), allow_partial=s.mode == 'local',
+                        extractor, get_trace_uow_factory(), allow_partial=s.mode == "local" or s.seed == "personal",
                     ).execute(text)
                     record['result'] = ProfileExtractionProposalResponse.from_proposal(result).model_dump(mode='json', by_alias=True)
                 else:

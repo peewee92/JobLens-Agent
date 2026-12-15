@@ -2,7 +2,8 @@ import "server-only";
 import {forwardBackendResponse} from "@/lib/proxy-response";
 import {cookies} from "next/headers";
 import {DEMO_COOKIE, demoBackendHeaders, publicDemoEnabled} from "@/lib/public-demo";
-import {cloudIdentityHeaders} from "@/lib/cloud-api-identity";
+import {createHmac} from "node:crypto";
+import {WORKSPACE_SESSION_COOKIE, cloudIdentityHeaders} from "@/lib/cloud-api-identity";
 import {readWorkspaceOwner} from "@/lib/cloud-auth";
 import {hostingOrigin, isPrivateWorkspaceBuild} from "@/lib/workspace-path";
 import {isSystemReadiness, type SystemReadiness} from "@/lib/system-readiness";
@@ -106,15 +107,23 @@ export async function backendResponse(
     const headers = new Headers(init?.headers);
     if (!headers.has("accept")) headers.set("Accept", "application/json");
     let target = `${base}${path}`;
+    const modelRequest = path.startsWith("/api/v1/ai/") || /^\/api\/v1\/jobs\/[^/]+\/(semantic|requirement)-call/.test(path);
     if (privateBuild) {
       const owner = await readWorkspaceOwner();
       if (!owner) throw new BackendApiError(401, "workspace_sign_in_required", "登录已结束，请重新登录个人工作台。");
       const url = new URL(path, base);
       if (url.origin !== base || url.hash) throw new Error("Invalid workspace path");
-      for (const [name, value] of Object.entries(cloudIdentityHeaders(process.env.JOBLENS_CLOUD_PROXY_SECRET ?? "", owner, method, url.pathname + url.search))) headers.set(name, value);
+      const secret = process.env.JOBLENS_CLOUD_PROXY_SECRET ?? "";
+      const session = modelRequest && (await cookies()).get(WORKSPACE_SESSION_COOKIE)?.value;
+      const connection = session ? createHmac("sha256", secret).update("model:" + session).digest("hex") : "";
+      for (const [name, value] of Object.entries(cloudIdentityHeaders(secret, owner, method, url.pathname + url.search, Date.now(), connection))) headers.set(name, value);
       target = url.href;
     } else if (publicDemoEnabled()) {
       for (const [name, value] of Object.entries(demoBackendHeaders((await cookies()).get(DEMO_COOKIE)?.value))) headers.set(name, value);
+    }
+    if (!privateBuild && modelRequest && process.env.JOBLENS_LOCAL_PRODUCT === "1") {
+      const id = (await cookies()).get("jl_model")?.value;
+      if (id && /^[0-9a-f]{64}$/.test(id)) headers.set("X-Joblens-Connection", id);
     }
     return await fetch(target, {
       ...init,

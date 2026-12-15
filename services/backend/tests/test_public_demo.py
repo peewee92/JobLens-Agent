@@ -70,6 +70,9 @@ def test_deny_by_default_and_no_model_or_upload(setup):
                  '/api/v1/jobs/anything/requirement-calls', '/api/v1/semantic-calls', '/api/v1/career-agent/turn'):
         assert c.post(path, headers=headers(token), json={}).status_code == 403
     assert c.get('/docs', headers=headers(token)).status_code == 403
+    assert c.put('/api/v1/ai/connection', headers=headers(token), json={}).status_code == 403
+    assert c.post('/api/v1/ai/resume-text', headers=headers(token)).status_code == 403
+    assert c.post('/api/v1/ai/jobs/any/preparation-calls', headers=headers(token)).status_code == 403
     bad = headers(token); bad['Origin'] = 'https://attacker.example'
     assert c.post('/api/v1/career-agent/runs', headers=bad, json={}).status_code == 403
     assert c.post('/api/v1/career-agent/runs', headers=headers(token), content=b'x' * 32769).status_code == 413

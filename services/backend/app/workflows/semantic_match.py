@@ -46,8 +46,9 @@ from app.domain.job_requirements import RequirementType
 
 TraceUnitOfWorkFactory = Callable[[], AbstractTraceUnitOfWork]
 
-MATCHER_VERSION = "semantic-match-v2"
-PROMPT_VERSION = "semantic-match-v5"
+MATCHER_VERSION = "semantic-match-v3"
+PROMPT_VERSION = "semantic-match-v8"
+_CITATION_LABEL = re.compile(r"(?<![A-Za-z0-9_])E[0-9]{2,}(?![A-Za-z0-9_])")
 
 # Only the anchored four-part clause seen in the BOSS regression. The
 # alternative belongs to the language list, not to the three requirements after it.
@@ -181,6 +182,7 @@ class SemanticMatchWorkflow:
         *,
         eligibility: JobEligibilityResult,
         evidence: JobEvidenceRetrievalResult,
+        assess_all: bool = False,
     ) -> JobSemanticMatchResult:
         self._validate_input_identity(eligibility=eligibility, evidence=evidence)
         evidence_by_requirement = {
@@ -191,6 +193,9 @@ class SemanticMatchWorkflow:
 
         for item in eligibility.requirements:
             candidate_set = evidence_by_requirement[item.requirement_id]
+            if assess_all:
+                provider_inputs.append(semantic_requirement_input(item, candidate_set.candidates))
+                continue
             if item.status is RequirementFitStatus.MATCHED:
                 deterministic[item.requirement_id] = SemanticRequirementAssessment(
                     requirement_id=item.requirement_id,
@@ -255,7 +260,9 @@ class SemanticMatchWorkflow:
             input_tokens = result.input_tokens
             output_tokens = result.output_tokens
             output = result.output
-            self._validate_provider_output(tuple(provider_inputs), output)
+            deterministic.update(self.review_assessments(
+                eligibility=eligibility, provider_inputs=tuple(provider_inputs), output=output, assess_all=assess_all,
+            ))
         except (
             SemanticMatcherUnavailableError,
             SemanticMatcherFailedError,
@@ -292,7 +299,38 @@ class SemanticMatchWorkflow:
             )
             raise wrapped from error
 
-        assert output is not None
+        self._record_trace(
+            run_id=run_id,
+            eligibility=eligibility,
+            provider_inputs=tuple(provider_inputs),
+            model=model,
+            output=output,
+            latency_ms=self._elapsed_ms(started),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            error=None,
+        )
+        return self._build_result(
+            eligibility=eligibility,
+            assessments=deterministic,
+            model=model,
+            trace_run_id=run_id,
+            provider_calls=1,
+            trace_runs_created=1,
+        )
+
+    @staticmethod
+    def review_assessments(
+        *, eligibility: JobEligibilityResult, provider_inputs: tuple[SemanticRequirementInput, ...],
+        output: SemanticMatchOutput, assess_all: bool,
+    ) -> dict[str, SemanticRequirementAssessment]:
+        """Validate attribution first; only then reconcile the judgments with confirmed facts."""
+        SemanticMatchWorkflow._validate_provider_output(provider_inputs, output)
+        reviewed: dict[str, SemanticRequirementAssessment] = {}
+        labels = {}
+        for row in provider_inputs:
+            for candidate in row.candidates:
+                labels.setdefault(candidate.evidence_id, f"E{len(labels) + 1:02d}")
         provider_by_requirement = {item.requirement_id: item for item in output.assessments}
         eligibility_by_requirement = {
             item.requirement_id: item for item in eligibility.requirements
@@ -307,6 +345,37 @@ class SemanticMatchWorkflow:
             )
             verdict = provider_item.verdict
             reason = provider_item.reason.strip()
+            direct = any(
+                c.relevance_tier is EvidenceRelevanceTier.DIRECT and c.evidence_id in provider_item.evidence_ids
+                for c in requirement_input.candidates
+            )
+            if verdict is SemanticMatchVerdict.MATCHED and not direct:
+                if not assess_all:
+                    raise InvalidSemanticMatcherOutputError(
+                        f"Semantic Match {requirement_input.requirement_id} related-only Evidence cannot be promoted to matched."
+                    )
+                verdict = SemanticMatchVerdict.PARTIAL
+                reason = "引用的经历只能证明相关经验，还需核实是否直接满足这条要求。"
+            if assess_all:
+                # Labels are local to one request. Do not display implicit references
+                # to unrelated examples, or treat them as part of the citation list.
+                mentioned = set(_CITATION_LABEL.findall(reason))
+                allowed = {labels[k] for k in provider_item.evidence_ids}
+                if mentioned - allowed:
+                    if verdict is SemanticMatchVerdict.MATCHED:
+                        verdict = SemanticMatchVerdict.PARTIAL
+                    # Keep only independently cited clauses. Never remove just the
+                    # wrong label and leave the unsupported claim in the report.
+                    kept = [
+                        _CITATION_LABEL.sub("", clause).strip()
+                        for clause in re.findall(r"[^。；！？]+[。；！？]?", reason)
+                        if (refs := set(_CITATION_LABEL.findall(clause))) and refs <= allowed
+                    ]
+                    reason = "".join(kept).rstrip("；。")
+                    reason = (reason + "。" if reason else "") + "部分说明缺少对应引用，已隐藏。请核实这条要求。"
+                elif mentioned:
+                    reason = _CITATION_LABEL.sub("", reason).strip()
+                    reason = reason or "请对照引用的经历核实。"
             if requires_three_production_agents(eligibility_item.original_text):
                 count = _cited_production_project_count(requirement_input, provider_item.evidence_ids)
                 if count < 3:
@@ -334,7 +403,14 @@ class SemanticMatchWorkflow:
                 if unverified:
                     verdict = SemanticMatchVerdict.PARTIAL
                     reason = f"这条要求需同时满足多项条件；当前引用尚不能核实{'、'.join(unverified)}，不能据此判定整条要求已满足。"
-            deterministic[requirement_input.requirement_id] = SemanticRequirementAssessment(
+            cited_ids = provider_item.evidence_ids
+            if assess_all and eligibility_item.status is RequirementFitStatus.MISSING:
+                verdict, cited_ids = SemanticMatchVerdict.NOT_MATCHED, ()
+                reason = "明确冲突：" + eligibility_item.reason
+            elif assess_all and eligibility_item.status is RequirementFitStatus.MATCHED:
+                verdict, cited_ids = SemanticMatchVerdict.MATCHED, eligibility_item.evidence_ids
+                reason = "已核实：" + eligibility_item.reason
+            reviewed[requirement_input.requirement_id] = SemanticRequirementAssessment(
                 requirement_id=eligibility_item.requirement_id,
                 requirement_index=eligibility_item.requirement_index,
                 type=eligibility_item.type,
@@ -343,32 +419,14 @@ class SemanticMatchWorkflow:
                 normalized_capability=eligibility_item.normalized_capability,
                 eligibility_status=eligibility_item.status,
                 verdict=verdict,
-                evidence_ids=provider_item.evidence_ids,
+                evidence_ids=cited_ids,
                 profile_fact_refs=eligibility_item.profile_fact_refs,
                 reason=reason,
-                source=SemanticAssessmentSource.PROVIDER,
+                source=(SemanticAssessmentSource.DETERMINISTIC if assess_all and eligibility_item.status is not RequirementFitStatus.CONDITIONAL
+                        else SemanticAssessmentSource.PROVIDER),
                 candidate_count=len(requirement_input.candidates),
             )
-
-        self._record_trace(
-            run_id=run_id,
-            eligibility=eligibility,
-            provider_inputs=tuple(provider_inputs),
-            model=model,
-            output=output,
-            latency_ms=self._elapsed_ms(started),
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            error=None,
-        )
-        return self._build_result(
-            eligibility=eligibility,
-            assessments=deterministic,
-            model=model,
-            trace_run_id=run_id,
-            provider_calls=1,
-            trace_runs_created=1,
-        )
+        return reviewed
 
     @staticmethod
     def _validate_input_identity(
@@ -435,16 +493,9 @@ class SemanticMatchWorkflow:
                 raise InvalidSemanticMatcherOutputError(
                     f"Semantic Match {assessment.requirement_id} {assessment.verdict.value} requires Evidence."
                 )
-            if assessment.verdict is SemanticMatchVerdict.MATCHED and not any(
-                candidates[evidence_id].relevance_tier is EvidenceRelevanceTier.DIRECT
-                for evidence_id in assessment.evidence_ids
-            ):
-                raise InvalidSemanticMatcherOutputError(
-                    f"Semantic Match {assessment.requirement_id} related-only Evidence cannot be promoted to matched."
-                )
 
+    @staticmethod
     def _build_result(
-        self,
         *,
         eligibility: JobEligibilityResult,
         assessments: dict[str, SemanticRequirementAssessment],

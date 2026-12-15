@@ -72,7 +72,7 @@ function JobFactRow({kind, storageKey}: {kind: JobFactKind; storageKey: string})
     {isClosed && <p>若不再考虑，可<a href="#job-consideration">单独标记不再考虑</a>，排除当前排序并保留历史。</p>}
     <details>
       <summary>{saved ? "更新核对记录" : "填写核对记录"}</summary>
-      {ready && <form onSubmit={save}>
+      {ready && <form className="stack-sm" onSubmit={save}>
         <p><label>核对结论 <select name="outcome" value={draftOutcome} onChange={event => setDraftOutcome(event.target.value)}>
           {Object.entries(spec.options).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label></p>

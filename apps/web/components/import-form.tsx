@@ -18,26 +18,37 @@ type ImportState =
 export function ImportForm() {
   const [file, setFile] = useState<File | null>(null);
   const [state, setState] = useState<ImportState>({status: "idle"});
+  const [preview, setPreview] = useState<{jobs: unknown[]} | null>(null);
   const inFlight = useRef(false);
   const busy = state.status === "reading" || state.status === "submitting";
   const unknown = state.status === "unknown";
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (inFlight.current || unknown || !file) return;
-    inFlight.current = true;
-    setState({status: "reading"});
+  async function selectFile(value: File | null) {
+    setFile(value);
+    setPreview(null);
+    if (!value) { setState({status:"idle"}); return; }
+    setState({status:"reading"});
     try {
-      let payload: unknown;
-      try { payload = JSON.parse(await file.text()); }
-      catch { setState({status: "error", message: "文件不是有效 JSON，没有提交。请重新导出后再选择。"}); return; }
-      if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
-        setState({status: "error", message: "这不是 JobLens 岗位文件，没有提交。请从浏览器插件重新导出。"});
+      const report = JSON.parse(await value.text());
+      if (!report || typeof report.version !== "string" || !report.generatedAt || !Array.isArray(report.jobs) || !report.jobs.length) {
+        setState({status:"error", message:"没有找到岗位。请选择插件导出的完整报告，不是诊断文件或候选列表。"});
         return;
       }
+      setPreview(report);
+      setState({status:"idle"});
+    } catch {
+      setState({status:"error", message:"文件不是有效 JSON，没有提交。请重新导出后再选择。"});
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current || unknown || !file || !preview) return;
+    inFlight.current = true;
+    try {
       setState({status: "submitting"});
       const response = await workspaceFetch("/api/job-imports", {
-        method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload),
+        method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(preview),
       });
       if (response.status >= 500 || response.status === 408) { setState({status: "unknown"}); return; }
       const body = await response.json();
@@ -48,18 +59,25 @@ export function ImportForm() {
       const result = body as JobImportResult;
       if (!result.importId || !Array.isArray(result.errors)) { setState({status: "unknown"}); return; }
       setState({status: "success", result});
-      setFile(null);
+      setFile(null); setPreview(null);
     } catch { setState({status: "unknown"}); }
     finally { inFlight.current = false; }
   }
 
   return <form className="import-card stack-md" onSubmit={submit}>
     <h2>添加浏览器插件收集的岗位</h2>
-    <p>选择插件导出的 JSON 文件。系统会检查格式和重复项，单条出错不影响其他有效条目。</p>
+    <p>选择 BOSS 插件导出的完整报告 boss-job-filter-report-*.json。系统会检查格式和重复项，单条出错不影响其他有效条目。</p>
     <FilePicker title="岗位数据文件（JSON）" hint="只选择从 JobLens 浏览器插件导出的文件"
       accept="application/json,.json" disabled={busy || unknown} invalid={state.status === "error"}
-      file={file} onSelect={value => { setFile(value); setState({status: "idle"}); }} />
-    <div><Button type="submit" disabled={busy || unknown || !file}>
+      file={file} onSelect={value => void selectFile(value)} />
+    {preview && <div className="jl-callout">
+      <strong>共 {preview.jobs.length} 条，导入时检查重复项，不调用模型。</strong>
+      <ul>{preview.jobs.slice(0, 5).map((job, i) => <li key={i}>{
+        job && typeof job === "object" && "title" in job && typeof job.title === "string" ? job.title : "缺少标题，导入时核对"
+      }</li>)}</ul>
+      {preview.jobs.length > 5 && <small>仅预览前 5 条，确认后导入整个文件。</small>}
+    </div>}
+    <div><Button type="submit" disabled={busy || unknown || !preview}>
       {state.status === "reading" ? "正在读取文件…" : state.status === "submitting" ? "正在导入…" : "添加这些岗位"}
     </Button></div>
     {busy && <PendingIndicator label={state.status === "reading" ? "正在检查文件。" : "正在保存并核对每条岗位。"} />}

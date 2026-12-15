@@ -1,3 +1,6 @@
+import {personalProduct} from "@/lib/product";
+import {PersonalAnalysis} from "@/components/personal-analysis";
+import {Fragment} from "react";
 import {publicSession} from "@/lib/model-session";
 import {publicDemoEnabled} from "@/lib/public-demo";
 import {demoEntryPreview, PublicDemoPreview} from "@/components/public-demo-preview";
@@ -47,19 +50,25 @@ export default async function JobsPage({searchParams}: {searchParams: Promise<Se
     </>;
   }
 
+  const personal = personalProduct();
+  const Analysis = personal ? PersonalAnalysis : Fragment;
   const activeFilters = activeJobFilterLabels(filters).length > 0 || filters.sort !== "latest";
   const compareHref = demoSession?.mode === "byok" ? "/my-analysis" : "/agent";
-  const addJobHref = !demoSession ? "/import" : demoSession.mode === "byok" ? "/my-analysis" : null;
+  const addJobHref = personal ? null : !demoSession ? "/import" : demoSession.mode === "byok" ? "/my-analysis" : null;
   return <>
     <PageHeading kicker="求职工作台" title="我的岗位" description="浏览收藏的岗位，核对招聘原文，再比较哪些值得准备。" />
 
+    {personal && <div className="jl-inline jl-job-add">
+      <Button asChild><Link href="/import?via=collector">导入 BOSS 插件 JSON</Link></Button>
+      <Button asChild variant="secondary"><Link href="/import?via=paste">粘贴岗位描述</Link></Button>
+    </div>}
     <RestoreCatalogPosition />
     {(page.total > 0 || activeFilters || filters.offset > 0) && <section className="jl-panel jl-job-catalog" aria-labelledby="job-list-heading">
       <div className="jl-list-heading">
         <div><h2 id="job-list-heading" tabIndex={-1}>岗位列表</h2><p>打开岗位看要求，或快速查看原文。</p></div>
         <div className="jl-inline">
-          {page.total > 0 && <Button variant="secondary" asChild><Link href={compareHref}>比较岗位</Link></Button>}
-          {page.total > 0 && <Link href="/recommendations">查看分档投递清单</Link>}
+          {!personal && page.total > 0 && <Button variant="secondary" asChild><Link href={compareHref}>比较岗位</Link></Button>}
+          {page.total > 0 && <Link href="/recommendations">按已有匹配结果排序</Link>}
           {addJobHref && <Button asChild><Link href={addJobHref}>添加岗位</Link></Button>}
         </div>
       </div>
@@ -74,6 +83,7 @@ export default async function JobsPage({searchParams}: {searchParams: Promise<Se
       : <EmptyState title="还没添加岗位" description="粘贴一条招聘描述就能开始，现在不必先上传简历。"
         actions={addJobHref && <Button asChild><Link href={addJobHref}>添加第一个岗位</Link></Button>} />
     ) : (
+      <Analysis key={jobsHref(filters, page.offset)}>
       <section className="jl-panel jl-job-results" aria-label="岗位搜索结果">
         <ul className="jl-job-table">
           {page.items.map((job) => {
@@ -82,6 +92,8 @@ export default async function JobsPage({searchParams}: {searchParams: Promise<Se
             const href = withJobCatalogReturn(`/jobs/${encodeURIComponent(job.id)}`, jobsHref(filters, page.offset));
             return <li key={job.id} className="jl-job-row">
               <div className="jl-job-name">
+                {personal && <label className="jl-ai-choice"><input type="checkbox" name="analysisJob" value={job.id}
+                  aria-label={`选择 ${job.company} ${job.title}`} />选择分析</label>}
                 <h3><OpenCatalogJob id={rowId} rowId={rowId} href={href}>{job.title}</OpenCatalogJob></h3>
                 <p>{job.company}{job.area && ` · ${job.area}`}</p>
               </div>
@@ -96,6 +108,7 @@ export default async function JobsPage({searchParams}: {searchParams: Promise<Se
         </ul>
         <Pagination offset={page.offset} limit={page.limit} count={page.items.length} total={page.total} href={offset => jobsHref(filters, offset)} />
       </section>
+      </Analysis>
     )}
   </>;
 }

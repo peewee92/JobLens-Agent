@@ -78,7 +78,7 @@ export function AnalysisExecutionControls({threadId, resultId, jobIds, isCurrent
   return <Panel className="stack-md" aria-label="开始执行分析结果">
     <h2>{isUpdate ? "将新分析用于求职工作区" : "把准备材料变成可跟踪行动"}</h2>
     {isUpdate ? <>
-      <p>保存新分析不会自动更改工作区。应用后会建立或复用工作区，并关联新分析及准备材料；已有投递状态、历史材料和行动进度会保留。不会调用模型或自动投递。</p>
+      <p>保存新分析不会自动更改工作区。应用后会建立或复用工作区，并关联新分析及准备材料；历史材料和行动进度会保留。不会调用模型或自动投递。</p>
       {execution && execution.items.length > 0 && <p>以下岗位曾应用本次分析。若之后应用了其他分析，请进入工作区核对当前关联。</p>}
     </> :
       <p>一次建立或复用目标岗位的工作区，关联这份保存的材料，并建立行动清单。不会调用模型或自动投递。</p>}

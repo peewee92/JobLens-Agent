@@ -161,6 +161,37 @@ def test_groq_qwen_reserves_the_authorized_completion_budget_for_assessments(thi
         matcher.match(_requirements())
 
 
+@pytest.mark.parametrize("invalid", [False, True])
+def test_long_shared_input_uses_scoped_labels_and_still_rejects_cross_references(invalid) -> None:
+    first, = _requirements()
+    candidates = tuple(replace(first.candidates[0], evidence_id=f"ev_{i}") for i in range(13))
+    rows = tuple(replace(first, requirement_id=f"req_{i}", requirement_index=i,
+                         candidates=candidates if i != 5 else first.candidates) for i in range(13))
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        fields = body["response_format"]["json_schema"]["schema"]["$defs"]["_SemanticAssessmentSchema"]["properties"]
+        sent = json.loads(body["messages"][1]["content"])
+        assert fields["requirementId"]["enum"] == [r["requirementId"] for r in sent["requirements"]]
+        assert fields["evidenceIds"]["items"]["enum"] == list(sent["evidence"])
+        assert sent["requirements"][5]["relatedIds"] == ["E14"]
+        assert sent["requirements"][12]["relatedIds"][-1] == "E13"
+        answer = {"assessments": [
+            {"requirementId": row["requirementId"], "verdict": "partial", "reason": "有可迁移经验",
+             "evidenceIds": ["E13" if invalid else row["relatedIds"][-1]]} for row in sent["requirements"]
+        ]}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        matcher = OpenAISemanticMatcher(api_key="test-key", model="test", api_style="chat_completions", client=client)
+        if invalid:
+            with pytest.raises(InvalidSemanticMatcherOutputError, match="out-of-scope evidence at row 6"):
+                matcher.match(rows)
+        else:
+            result = matcher.match(rows)
+            assert result.output.assessments[5].evidence_ids == ("ev_tools",)
+            assert result.output.assessments[-1].evidence_ids == ("ev_12",)
+
+
 def test_model_cannot_use_another_requirements_short_evidence_reference() -> None:
     first, = _requirements()
     second = replace(

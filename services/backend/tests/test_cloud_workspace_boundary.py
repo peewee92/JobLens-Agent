@@ -64,3 +64,38 @@ def test_verified_accounts_cannot_read_or_modify_each_others_records(tmp_path):
     with TestClient(create_private_app({"account-alpha": a, "account-beta": b}, SECRET)) as restarted:
         assert restarted.get(path, headers=signed("account-alpha", path)).json()["headline"] == "Synthetic profile A"
         assert restarted.get(path, headers=signed("account-beta", path)).json()["headline"] == "Synthetic profile B"
+
+
+def test_registration_and_model_connection_are_scoped_to_verified_owner_and_login(tmp_path, monkeypatch):
+    from app.byok import api
+    monkeypatch.setattr(api, "validate_url", lambda value: value)
+    original = context(tmp_path, "existing")
+    created = {}
+
+    def provision(owner):
+        if owner not in created:
+            created[owner] = context(tmp_path, owner)
+        return created[owner]
+
+    path = "/api/v1/ai/connection"
+
+    def session(owner, login="1", method="GET"):
+        headers = signed(owner, path, method=method)
+        headers["x-joblens-connection"] = login * 64
+        headers["x-joblens-workspace-signature"] = identity_signature(
+            SECRET, owner, headers["x-joblens-issued"], method, path, login * 64)
+        return headers
+
+    with TestClient(create_private_app({"original": original}, SECRET, provision=provision)) as client:
+        assert not client.get(path, headers=session("original")).json()["connected"]
+        assert client.get(path, headers={**session("new"), "x-joblens-connection":"2"*64}).status_code == 401
+        assert not created
+        put = client.put(path, headers=session("new", method="PUT"),
+                         json={"apiKey":"test-value", "baseUrl":"https://test.invalid/v1", "model":"example"})
+        assert put.status_code == 200 and "test-value" not in put.text
+        assert client.get(path, headers=session("new")).json()["connected"]
+        assert not client.get(path, headers=session("new", "2")).json()["connected"]
+        assert not client.get(path, headers=session("other")).json()["connected"]
+        assert set(created) == {"new", "other"}
+        assert client.delete(path, headers=session("new", method="DELETE")).status_code == 200
+        assert not client.get(path, headers=session("new")).json()["connected"]

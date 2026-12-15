@@ -2,12 +2,17 @@ export const MAX_RESUME_FILE_BYTES = 5 * 1024 * 1024;
 
 const SUPPORTED_RESUME_EXTENSIONS = [".pdf", ".docx"] as const;
 
-export function validateResumeFile(file: Pick<File, "name" | "size">): string | null {
+export function isResumeText(name: string) {
+  return /\.(md|txt)$/i.test(name.trim());
+}
+
+export function validateResumeFile(file: Pick<File, "name" | "size">, allowText = false): string | null {
   const lowerName = file.name.trim().toLowerCase();
   const supported = SUPPORTED_RESUME_EXTENSIONS.some((extension) =>
     lowerName.endsWith(extension),
   );
-  if (!supported) {
+  if (!supported && !(allowText && isResumeText(lowerName))) {
+    if (allowText) return "请选择 PDF、DOCX、Markdown 或 TXT 文件。";
     return "仅支持 PDF 或 DOCX 文件。";
   }
   if (file.size <= 0) {
