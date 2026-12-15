@@ -114,7 +114,7 @@ Next.js 工作台 ──────────────────→ Fast
 
 ## 项目演进
 
-这些里程碑记录功能与发布的变化；V3 代码在发布分支，尚未合入默认分支。插件的版本明细见[采集插件变更日志](apps/collector-extension/CHANGELOG.md)，尚未完成的方向见[路线图](docs/roadmap/ROADMAP.md)。
+这些里程碑记录功能与发布的变化；V3 代码已合入默认分支。插件的版本明细见[采集插件变更日志](apps/collector-extension/CHANGELOG.md)，尚未完成的方向见[路线图](docs/roadmap/ROADMAP.md)。
 
 - **2026-12-15 · V3 个人求职工作台上线**：支持使用自己的模型解析简历、分析已确认的岗位要求，并生成岗位准备材料；当前线上仅限已开通账号。[发布与已知问题](docs/release/STATUS.md)
 - **2026-12-02 · 投递前核对岗位信息**：在本地正式工作台，可以记录招聘状态、签约主体和远程办公安排的核对结果，证据不足的事项保留为待核实。[查看变更](https://github.com/peewee92/JobLens-Agent/commit/99f49db5f1377135e8954f1504d18bbff26ac542)
