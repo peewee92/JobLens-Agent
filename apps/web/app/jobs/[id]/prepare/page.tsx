@@ -177,7 +177,7 @@ export default async function JobPreparationPage({
           {currentReport ? (
             <div className="notice">
               <strong>把准备工作放进一个持续工作区</strong>
-              <p className="muted">建立后可统一查看岗位简历、面试、行动、经历补充与投递状态；重复进入不会创建第二个工作区。</p>
+              <p className="muted">建立后可统一查看岗位简历、面试、行动与经历补充；重复进入不会创建第二个工作区。</p>
               <ApplicationWorkspaceEntry jobId={id} />
             </div>
           ) : null}

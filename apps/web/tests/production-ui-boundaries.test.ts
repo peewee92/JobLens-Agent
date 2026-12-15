@@ -20,7 +20,10 @@ test("original preview displays only the existing read-only description", () => 
 
 test("paid test and resume recovery query their saved receipt instead of resending", () => {
   assert.match(source("components/model-connection.tsx"), /fetch\(`\/api\/byok\/profile-calls\/\$\{encodeURIComponent\(action\)\}`/);
-  assert.match(source("components/resume-proposal-panel.tsx"), /workspaceFetch\(`\/api\/byok\/profile-calls\/\$\{encodeURIComponent\(pendingAction\)\}`/);
+  const recovery = source("components/resume-proposal-panel.tsx").split("async function checkResult(")[1].split("async function proposeFile(")[0];
+  assert.match(recovery, /^action = pendingAction/);
+  assert.match(recovery, /workspaceFetch\(`\/api\/\$\{personal \? "ai" : "byok"\}\/profile-calls\/\$\{encodeURIComponent\(action\)\}`/);
+  assert.doesNotMatch(recovery, /POST|executePlan|propose\(/);
   assert.match(source("components/resume-proposal-panel.tsx"), /acknowledgedPriorRequestId/);
   assert.match(source("lib/backend.ts"), /reading && !init\?\.signal \? AbortSignal\.timeout/);
 });

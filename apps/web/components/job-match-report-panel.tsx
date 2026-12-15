@@ -25,6 +25,7 @@ import {userFacingApiError} from "@/lib/user-facing-errors";
 type ReportSources = ReturnType<typeof matchReportSourceReferences>;
 
 export function JobMatchReportPanel({
+  historyOnly = false,
   jobId,
   enabled,
   disabledReason,
@@ -37,6 +38,7 @@ export function JobMatchReportPanel({
   visibleExtractionId,
 }: {
   jobId: string;
+  historyOnly?: boolean;
   enabled: boolean;
   disabledReason?: string;
   savedResult?: MatchReportHistoryItem | null;
@@ -101,6 +103,7 @@ export function JobMatchReportPanel({
 
   return (
     <div className="match-report-panel" id="job-match-report" tabIndex={-1}>
+      {!historyOnly && <>
       <div className="match-report-panel-header">
         <div>
           <span className="review-label">完整匹配建议</span>
@@ -135,6 +138,7 @@ export function JobMatchReportPanel({
         reportHref={id => savedModelReportHref(returnHref ?? pathname, id)} /> : null}
       {status === "error" ? <p className="inline-error">{message}</p> : null}
 
+      </>}
       {savedResult && !generated ? <SavedMatchReportNotice result={savedResult} /> : null}
       {report ? (
         <div className="match-report-content">

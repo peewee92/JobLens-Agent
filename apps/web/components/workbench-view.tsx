@@ -5,14 +5,18 @@ import {PageHeading} from "./ui/patterns";
 import {Panel} from "./ui/primitives";
 import {FirstUseSteps} from "./first-use-steps";
 import {formatDateTime} from "@/lib/format";
-import {inputIssueLabel, runStatusLabels, workspaceStatusLabels, workbenchChangeLabel, type Workbench} from "@/lib/workbench";
+import {inputIssueLabel, runStatusLabels, workbenchChangeLabel, type Workbench} from "@/lib/workbench";
 
-export function WorkbenchView({data}: {data: Workbench}) {
-  const {snapshot: view, nextAction: action} = data;
+export function WorkbenchView({data, personal = false}: {data: Workbench; personal?: boolean}) {
+  const {snapshot: view} = data;
+  const changes = view.changes.filter(c => c.kind !== "status_changed" && !c.kind.startsWith("application_status_"));
+  const action = personal && data.nextAction.code === "analyze_jobs"
+    ? {code:"analyze_jobs", label:"选择岗位，进行 AI 分析", href:"/jobs", reason:"每批最多 5 个岗位。先核对要求，再根据你确认的经历分析匹配情况。"}
+    : data.nextAction;
   const run = view.currentRun;
   const nextLabel = action.code === "confirm_inputs" && !view.profileVersion ? "上传简历或手填经历" : action.label;
   const hasProgress = Boolean(view.profileVersion || view.searchIntentVersion || view.jobCount ||
-    run || view.workspaces.length || view.changes.length);
+    run || view.workspaces.length || changes.length);
   const firstProfile = action.code === "confirm_inputs" && !view.profileVersion;
   return <div className="jl-section-stack jl-workbench">
     <div>
@@ -27,7 +31,8 @@ export function WorkbenchView({data}: {data: Workbench}) {
         </div>
       </Panel>
     </div>
-    <FirstUseSteps snapshot={view} />
+    <FirstUseSteps snapshot={view} personal={personal} />
+    {personal && <p className="muted-copy">整理资料和查看历史无需密钥。首次使用 AI 时连接自己的模型，每次分析前都可以核对内容与请求次数。 <Link href="/connect">模型设置</Link></p>}
     {hasProgress && <Panel aria-label="当前准备情况">
       <h2>当前准备情况</h2>
       <details><summary>资料确认与版本详情</summary><p>职业资料：{view.profileVersion ? `已确认 v${view.profileVersion}` : "尚未确认"} · 求职意向：{view.searchIntentVersion ? `已确认 v${view.searchIntentVersion}` : "尚未确认"}</p></details>
@@ -54,16 +59,16 @@ export function WorkbenchView({data}: {data: Workbench}) {
       <h2>目标岗位与执行</h2>
       <ul>{view.workspaces.map(workspace => <li key={workspace.workspaceId}>
         <Link href={`/applications/${encodeURIComponent(workspace.workspaceId)}`}>{workspace.title}</Link>
-        <p>{workspaceStatusLabels[workspace.status] ?? "状态待核实"} · {workspace.openActionCount} 项待完成行动</p>
+        <p>{workspace.openActionCount} 项待完成行动</p>
         {workspace.currentAnalysisThreadId && <Link href={`/agent/results/${encodeURIComponent(workspace.currentAnalysisThreadId)}`}>查看关联分析、差距与准备材料</Link>}
         {workspace.currentAnalysisThreadId && <p><Link href={`/agent/results/${encodeURIComponent(workspace.currentAnalysisThreadId)}/update`}>从该工作区关联分析更新</Link></p>}
       </li>)}</ul>
       <p className="muted-copy">这里只显示 5 个最近工作区。行动完成只记录进度，不会自动增加职业事实。</p>
       <Link href="/applications">查看全部求职工作区</Link>
     </Panel>}
-    {view.changes.length > 0 && <Panel aria-label="最近变化">
+    {changes.length > 0 && <Panel aria-label="最近变化">
       <h2>最近变化</h2>
-      <ul>{view.changes.map((change, i) => <li key={`${change.kind}-${change.occurredAt}-${i}`}>
+      <ul>{changes.map((change, i) => <li key={`${change.kind}-${change.occurredAt}-${i}`}>
         <Link href={change.href}>{workbenchChangeLabel(change.kind)}</Link><small> · <time dateTime={change.occurredAt}>{formatDateTime(change.occurredAt)}</time>（北京时间）</small>
       </li>)}</ul>
       <p>这里汇总实际保存的事实和事件，不把点击按钮当成业务完成。</p>

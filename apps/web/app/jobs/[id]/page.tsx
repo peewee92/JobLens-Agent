@@ -1,3 +1,5 @@
+import {personalProduct} from "@/lib/product";
+import {PersonalAnalysis} from "@/components/personal-analysis";
 import {jobCatalogPath, jobCatalogRowId, withJobCatalogReturn} from "@/lib/job-catalog-return";
 import {gapScope, gapScopeHref, withGapReturn} from "@/lib/gap-scope";
 import {createHash} from "node:crypto";
@@ -204,6 +206,7 @@ export default async function JobDetailPage({
         ? "岗位要求尚未核对或未满足输入检查，请先处理上方的岗位准备项。"
       : "当前职业背景或岗位要求仍未通过匹配输入检查，请先核对资料或处理上方岗位准备项。";
 
+  const personal = personalProduct();
   return (
     <>
       <div className="actions" style={{marginBottom: 18}}>
@@ -212,7 +215,7 @@ export default async function JobDetailPage({
         {retainedScope && <Link className="button-ghost" href={agentScopeHref(retainedScope)}>← 返回所选岗位分析</Link>}
         {validThreadReference(returnThreadId) && <Link className="button-ghost" href={runHref(returnThreadId)}>← 返回本次分析</Link>}
         <Link className="button-ghost" href={`/jobs/${encodeURIComponent(job.id)}/prepare`}>
-          查看投递与面试准备
+          查看准备依据
         </Link>
       </div>
       <section className="detail-grid jl-job-detail">
@@ -241,6 +244,10 @@ export default async function JobDetailPage({
             <a href="#job-match">匹配依据</a>
           </nav>
 
+          {personal && <section id="job-requirements" className="detail-section">
+            <h2 id="job-match">AI 岗位分析</h2>
+            <PersonalAnalysis key={job.id} id={job.id}/>
+          </section>}
           <section className="detail-section" id="job-description" tabIndex={-1}>
             <p className="eyebrow">第 1 步</p>
             <h2>岗位原文</h2>
@@ -261,7 +268,9 @@ export default async function JobDetailPage({
             </div>
           </section>}
 
-          <section className="detail-section requirement-section" id="job-requirements" tabIndex={-1}>
+          <details open={!personal || !!reportId}>
+          <summary>规则核查与历史报告</summary>
+          <section className="detail-section requirement-section" id={personal ? undefined : "job-requirements"} tabIndex={-1}>
             <div className="section-title-row">
               <div>
                 <p className="eyebrow">第 2 步</p>
@@ -270,14 +279,14 @@ export default async function JobDetailPage({
                   系统会先把原始岗位描述整理成可核对的学历、经验、技能和职责。符合当前匹配规则的结果才会用于后续匹配。
                 </p>
               </div>
-              <JobRequirementExtractButton key={job.id}
+              {!personal && <JobRequirementExtractButton key={job.id}
                 detailHref={reportId ? reportHref(reportId) : detailHref}
                 localProduct={localProduct}
                 disabled={job.userMarkedInactive || !hasEnoughDescription}
                 disabledReason={job.userMarkedInactive ? "你已标记此岗位失效；请先恢复为待核实，再分析岗位要求。" : descriptionHelp ?? undefined}
                 hasExisting={extraction !== null}
                 jobId={job.id}
-              />
+              />}
             </div>
 
             {requirementError ? <p className="inline-error">{requirementError}</p> : null}
@@ -341,7 +350,7 @@ export default async function JobDetailPage({
                   : "这个岗位还没有做要求分析。点击上方“分析岗位要求”后，系统会整理岗位描述中的学历、经验、技能和职责。"}
               </p>
             ) : null}
-            {canConfirmRequirements && extraction?.factsDigest && releaseReadiness ? (
+            {!personal && canConfirmRequirements && extraction?.factsDigest && releaseReadiness ? (
                 <JobRequirementConfirmation key={extraction.factsDigest}
                   jobId={job.id} detailHref={detailHref} extractionId={extraction.extractionId} inputHash={extraction.inputHash}
                   factsDigest={extraction.factsDigest} confirmed={!!releaseReadiness.userConfirmationId} />
@@ -352,7 +361,7 @@ export default async function JobDetailPage({
               <Link href="/evals/requirements/manual">岗位要求人工验收记录</Link>
             </details>}
           </section>
-          <section className="detail-section eligibility-section" id="job-match" tabIndex={-1}>
+          <section className="detail-section eligibility-section" id={personal ? undefined : "job-match"} tabIndex={-1}>
             <div className="section-title-row">
               <div>
                 <p className="eyebrow">第 3 步 · 结合我的职业背景</p>
@@ -389,7 +398,7 @@ export default async function JobDetailPage({
               </li>)}</ul>
               <Link className="button" href={profileWithAgentScope(id, retainedScope ?? [id])}>确认资料和偏好，返回这个岗位</Link>
             </section> : null}
-            <JobMatchReportPanel
+            <JobMatchReportPanel historyOnly={personal}
               key={`${job.id}:${savedResult?.reportId ?? "no-saved-result"}:${savedResult?.isCurrent ?? false}`}
               savedResult={savedResult}
               disabledReason={matchDisabledReason}
@@ -474,6 +483,7 @@ export default async function JobDetailPage({
               </div>
             ) : null}
           </section>
+          </details>
 
         </article>
 

@@ -142,6 +142,7 @@ export function ProfileEditor({
   initialProfile,
   initialIntent,
   byok = false,
+  personal = false,
   localProfileModel = null,
   afterProfileSaveHref = null,
   readyNextHref = "/import",
@@ -153,6 +154,7 @@ export function ProfileEditor({
   focusRequirementText = null,
 }: {
   byok?: boolean;
+  personal?: boolean;
   localProfileModel?: boolean | null;
   initialProfile: UserProfile | null;
   initialIntent: SearchIntent | null;
@@ -781,11 +783,11 @@ export function ProfileEditor({
   return (
     <div className="profile-layout">
       {profileVersion === 0 ? <div className="stack-sm">
-        <ResumeProposalPanel byok={byok} localProfileModel={localProfileModel} onProposalReady={handleProposalReady} onApply={applyProposal} onReviewDraft={focusProfileDraft}
+        <ResumeProposalPanel personal={personal} byok={byok} localProfileModel={localProfileModel} onProposalReady={handleProposalReady} onApply={applyProposal} onReviewDraft={focusProfileDraft}
           onManualEntry={beginManualEntry} manualEntryLabel="手动填写经历" hideManualEntry={isQuickEntryOpen || isProfileEditorOpen} disabled={saving} />
       </div> : <details className="detail-card">
         <summary>从新的简历整理草稿</summary>
-        <ResumeProposalPanel byok={byok} localProfileModel={localProfileModel} onProposalReady={handleProposalReady} onApply={applyProposal} onReviewDraft={focusProfileDraft} disabled={saving} />
+        <ResumeProposalPanel personal={personal} byok={byok} localProfileModel={localProfileModel} onProposalReady={handleProposalReady} onApply={applyProposal} onReviewDraft={focusProfileDraft} disabled={saving} />
       </details>}
       <form
         id="profile-background"

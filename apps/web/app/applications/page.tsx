@@ -6,9 +6,8 @@ import {ServiceError} from "@/components/service-error";
 import {userFacingReadError} from "@/lib/user-facing-errors";
 import {Button} from "@/components/ui/button";
 import {EmptyState, PageHeading} from "@/components/ui/patterns";
-import {Badge, Panel} from "@/components/ui/primitives";
+import {Panel} from "@/components/ui/primitives";
 import {BackendApiError, fetchWorkbenchWorkspacePage} from "@/lib/backend";
-import {workspaceStatusLabels} from "@/lib/workbench";
 
 export const dynamic = "force-dynamic";
 
@@ -24,17 +23,17 @@ export default async function ApplicationsPage({searchParams}: {searchParams: Pr
   try {
     const page = await fetchWorkbenchWorkspacePage(offset);
     return <>
-      <PageHeading kicker="求职工作台" title="全部求职工作区"
+      <PageHeading kicker="求职工作台" title="我的准备"
         description="继续准备简历、面试和行动。这里按最近更新排列，不会自动分析或投递。" />
       {page.items.length ? <Panel><ul className="jl-workspace-list">{page.items.map(workspace => <li key={workspace.workspaceId}>
         <div><Link className="jl-text-link" href={`/applications/${encodeURIComponent(workspace.workspaceId)}`}>{workspace.title}</Link>
-          <p>{workspace.openActionCount} 项待完成行动</p></div>
-        <Badge>{workspaceStatusLabels[workspace.status] ?? "状态待核实"}</Badge>
+          {workspace.openActionCount > 0 && <p>{workspace.openActionCount} 项待完成行动</p>}</div>
+        <Link href={`/applications/${encodeURIComponent(workspace.workspaceId)}`}>继续准备 →</Link>
       </li>)}</ul></Panel> : offset > 0
         ? <EmptyState title="这一页没有工作区" description="记录可能已更新，可以返回第一页查看。"
           actions={<Button variant="secondary" asChild><Link href="/applications">返回第一页</Link></Button>} />
-        : <EmptyState title="还没有准备工作区" description="先比较岗位并确认目标，就能为它建立准备工作区。"
-          actions={<Button asChild><Link href="/agent">去比较岗位</Link></Button>} />}
+        : <EmptyState title="还没有准备材料" description="在「我的岗位」完成匹配，选择目标并点击「开始准备」，生成简历修改建议、面试题和准备清单。"
+          actions={<Button asChild><Link href="/jobs">选择目标岗位</Link></Button>} />}
       {page.items.length > 0 && <Pagination label="工作区分页" offset={page.offset} limit={20} count={page.items.length}
         hasMore={page.hasMore} href={next => next === 0 ? "/applications" : `/applications?offset=${next}`} />}
       <Link className="jl-text-link" href="/">返回求职工作台</Link>

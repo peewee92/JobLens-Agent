@@ -25,7 +25,7 @@ type Row = {
   outcome?: {kind: "saved"; result: ManualJobImportResult} | {kind: "error" | "unknown"; message: string};
 };
 
-export function PastedJobsForm({onSaved}: {onSaved: (ids: string[]) => void}) {
+export function PastedJobsForm({onSaved, personal = false}: {personal?: boolean; onSaved: (ids: string[]) => void}) {
   const [draft, setDraft] = useState("");
   const [dividersAreDescription, setDividersAreDescription] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
@@ -176,7 +176,7 @@ export function PastedJobsForm({onSaved}: {onSaved: (ids: string[]) => void}) {
           onClick={() => void save(rows.flatMap((row, i) => validPending.includes(row) ? [i] : []))}>
           {working !== null ? "正在保存岗位…" : invalidCount ? `先保存 ${validPending.length} 条有效记录` : `保存 ${validPending.length} 条记录（重复不新增）`}
         </Button>}
-        {working === null && scope.length > 0 && <Button asChild><Link href={agentScopeHref(scope)}>继续核对这批 {scope.length} 个岗位<LinkFeedback /></Link></Button>}
+        {working === null && scope.length > 0 && <Button asChild><Link href={personal ? "/jobs" : agentScopeHref(scope)}>继续核对这批 {scope.length} 个岗位<LinkFeedback /></Link></Button>}
       </div>
     </section>}
   </section>;

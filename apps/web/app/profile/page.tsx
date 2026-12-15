@@ -1,3 +1,4 @@
+import {personalProduct} from "@/lib/product";
 import {demoEntryPreview, PublicDemoPreview} from "@/components/public-demo-preview";
 import {publicSession} from "@/lib/model-session";
 import {publicDemoEnabled} from "@/lib/public-demo";
@@ -338,7 +339,7 @@ export default async function ProfilePage({
       ) : null}
 
       <ProfileEditor
-        localProfileModel={localProfileModel}
+        personal={personalProduct()} localProfileModel={localProfileModel}
         initialProfile={profile}
         initialIntent={intent}
         readyNextHref={agentScope ? `${jobDetailWithAgentScope(agentScope.jobId, agentScope.ids)}#job-match` : "/import"}

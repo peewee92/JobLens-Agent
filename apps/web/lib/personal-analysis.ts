@@ -1,0 +1,118 @@
+export type Stage = "requirement" | "semantic" | "preparation";
+type ProfileReceipt = {kind: string; status: string; actionId: string; connectionVersion: number};
+export type PersonalSession = {
+  connected: boolean;
+  version: number;
+  recentCalls: ProfileReceipt[];
+  connection?: {model: string; baseUrl: string} | null;
+};
+
+export function recoverableDraft(session: PersonalSession) {
+  if (!session.connected) return null;
+  const last = [...session.recentCalls].reverse().find(
+    (call) => call.kind === "profile" && call.connectionVersion === session.version,
+  );
+  return last?.status === "completed" ? last.actionId : null;
+}
+
+export function unchangedSuggestion(original: string | undefined, suggestion: string) {
+  const normalize = (value: string) => value.normalize("NFKC").replace(/\s/gu, "").replace(/[。.]+$/u, "");
+  return !!original && normalize(original) === normalize(suggestion);
+}
+
+export type Receipt = {
+  actionId: string;
+  status: string;
+  attempts: number;
+  responseStatus: number | null;
+  inputTokens?: number;
+  outputTokens?: number;
+  errorCode?: string;
+  model: string;
+};
+export type Plan = {
+  available?: boolean;
+  model: string;
+  planDigest: string;
+  maxOutputTokens: number;
+  blockerCode?: string;
+  latestRequest?: Receipt | null;
+  requirements?: (string | {requirementText: string; candidates: {summary: string}[]})[];
+  evidence?: string[];
+};
+export type Material = Receipt & {
+  reportId: string;
+  createdAt: string;
+  result: {
+    resume: {requirementId: string; evidenceId: string; advice: string; suggestion: string}[];
+    interview: {requirementId: string; question: string; focus: string; outline: string; evidenceIds: string[]}[];
+    checklist: {requirementId: string; task: string}[];
+  };
+};
+export type Review = {
+  jobId: string;
+  title: string;
+  description: string;
+  confirmed: boolean;
+  review: null | {requirements: string[]; extractionId: string; factsDigest: string; inputHash: string};
+  match: null | {
+    reportId: string;
+    model: string;
+    recommendation: string;
+    preferences: {status: string; reason: string}[];
+    items: {
+      requirementId: string;
+      verdict: string;
+      text: string;
+      reason: string;
+      evidence: string[];
+      evidenceIds: string[];
+      importance: "must_have" | "preferred" | "bonus";
+      ruleStatus: "missing" | "matched" | "conditional";
+    }[];
+  };
+  materials: Material[];
+  latestRequest: Receipt | null;
+  preparationPlan: Plan | null;
+};
+
+export function nextStage(row: Review): Stage | "confirm" | "done" {
+  if (!row.review) return "requirement";
+  if (!row.confirmed) return "confirm";
+  if (!row.match) return "semantic";
+  const reportId = row.match.reportId;
+  return row.materials.some((item) => item.reportId === reportId) ? "done" : "preparation";
+}
+
+export function callFailure(item: Receipt): string {
+  if (item.status === "running" || item.status === "uncertain")
+    return "结果还未确认，可能已产生费用。请查询原请求，不要重复发送。";
+  if (item.responseStatus === 401 || item.responseStatus === 403)
+    return "密钥无效或无权使用此模型，请到账号设置重新配置。";
+  if (item.responseStatus === 402) return "余额不足或计费不可用，请检查模型账户。";
+  if (item.responseStatus === 429) return "模型限流或额度不足，请核对模型账户。";
+  if (item.responseStatus === 400 || item.responseStatus === 404 || item.responseStatus === 422)
+    return "模型或协议不兼容，请在账号设置核对服务地址、模型名称和请求协议。";
+  if (item.errorCode === "facts_changed") return "资料已改变，旧的结果未保存。";
+  return "没有得到有依据的有效结果，请核对原始资料及模型的结构化输出能力。没有自动重试。";
+}
+export const recommendation: Record<string, string> = {
+  strong: "优先投递",
+  good: "值得投递",
+  stretch: "值得尝试",
+  low: "需要补充信息",
+  blocked: "存在明确冲突，暂不建议",
+};
+export const MAX_BATCH = 5;
+
+export function priority(match: NonNullable<Review["match"]>) {
+  const conflict = match.preferences.find((p) => p.status === "missing");
+  if (conflict) return "先核对求职条件：" + conflict.reason;
+  const gap = match.items.find((item) => item.ruleStatus === "missing");
+  if (gap) return "先核对明确差距：" + gap.text;
+  const pending = match.items.filter((item) => item.verdict !== "matched");
+  const first = pending.find((item) => item.importance === "must_have") ?? pending[0];
+  if (first) return "优先补充能说明这项要求的真实经历：" + first.text;
+  const strength = match.items.find((item) => item.evidence.length);
+  return strength ? "优先向招聘方展示这项优势：" + strength.text : "先确认可引用的真实经历。";
+}

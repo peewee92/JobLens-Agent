@@ -438,3 +438,33 @@ main details[open] > summary { background:var(--brand-soft); color:var(--brand-d
   .site-footer > :first-child { grid-column: 1 / -1; }
   .site-footer > span:last-child { grid-column: 2; text-align: end; }
 }
+
+/* Personal analysis and consent share the normal page palette. */
+.jl-ai-modal {
+  width: min(92vw, 32rem);
+  max-height: 90dvh;
+  overflow-y: auto;
+  margin: auto;
+  padding: clamp(18px, 4vw, 32px);
+  border-radius: 18px;
+  border: 1px solid var(--line, #d8ddd9);
+  background: var(--surface, white);
+  color: inherit;
+  box-shadow: 0 24px 90px #11291e38;
+}
+.jl-ai-modal::backdrop { background: #102a2370; }
+.jl-ai-modal label { display: grid; gap: 5px; }
+.jl-ai-modal input, .jl-ai-modal select { width: 100%; min-width: 0; }
+.jl-ai-flow { display: grid; gap: 16px; min-width: 0; overflow-wrap: anywhere; }
+.jl-ai-flow details > summary { padding: 8px 0; cursor: pointer; font-weight: 600; }
+.jl-ai-flow blockquote, .jl-ai-fact { margin: 0; padding: 14px; border-left: 3px solid var(--accent, #23775b); background: #718b800d; }
+.jl-ai-flow ol, .jl-ai-flow ul { padding-inline-start: 22px; }
+.jl-ai-flow li + li { margin-top: 9px; }
+.jl-ai-flow .jl-ai-outline { white-space: pre-wrap; max-height: 18rem; overflow: auto; padding: 12px; }
+.jl-ai-choice { display: flex; gap: 10px; align-items: baseline; }
+.jl-ai-choice input { width: 17px; height: 17px; flex: none; accent-color: var(--accent, #23775b); }
+.jl-ai-flow { scroll-margin-top: 80px; }
+.jl-ai-flow .jl-ai-fact { margin-block: 12px; }
+.jl-ai-flow .jl-ai-fact p { margin: 6px 0; }
+.jl-ai-flow > .jl-job-results { min-width: 0; }
+.jl-ai-flow [role=alert], .jl-ai-modal [role=alert] { color: #a63c21; }

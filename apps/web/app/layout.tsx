@@ -1,3 +1,4 @@
+import {personalProduct} from "@/lib/product";
 import {publicSession} from "@/lib/model-session";
 import {headers} from "next/headers";
 import type { Metadata } from "next";
@@ -11,7 +12,7 @@ import {PrivateSignOutButton} from "@/components/private-session-controls";
 import {backendResponse, BackendApiError} from "@/lib/backend";
 import {PRIVATE_SIGN_IN_HEADER} from "@/lib/private-routing";
 import {releaseVersionLabel} from "@/lib/release-version";
-import {hostingOrigin, isPrivateWorkspaceBuild, publicEntryHref, workspacePath} from "@/lib/workspace-path";
+import {hostingOrigin, isPrivateWorkspaceBuild, workspacePath} from "@/lib/workspace-path";
 import "@/app/globals.css";
 import "@/app/design.css";
 
@@ -58,7 +59,7 @@ export default async function RootLayout({children}: {children: ReactNode}) {
               </>}
               {isPublicDemo && <NavLink fresh href="/connect">模型设置</NavLink>}
               {isPublicDemo && hostingOrigin(process.env.JOBLENS_PRIVATE_UPSTREAM_URL) && <a href="/private">个人工作台</a>}
-              {isPrivate && <a href={publicEntryHref()}>公开样本</a>}
+              {personalProduct() && showNav && <NavLink href="/connect">账号设置</NavLink>}
             </nav>
             <ThemeChoice />
           </div>
@@ -68,18 +69,15 @@ export default async function RootLayout({children}: {children: ReactNode}) {
           {(process.env.JOBLENS_DEMO === "1" || publicDemoEnabled()) && session?.mode !== "byok" && <aside className="jl-root-notice" role="note" aria-label="隔离合成演示">
             <strong>离线合成演示</strong>：这里的资料、公司和岗位均为合成样本，不是真实求职结论。已禁用在线模型；数据保存在独立演示库，不会修改你的真实记录。{isPublicDemo && <>临时进度可能随服务休眠或重启丢失。<Link href="/sample">样本体验说明</Link></>}
           </aside>}
-          {process.env.JOBLENS_LOCAL_PRODUCT === "1" && !publicDemoEnabled() &&
-            <aside className="jl-root-notice" role="note" aria-label="本地正式使用"><strong>本地正式使用</strong>：使用你录入的资料与岗位，进度保存在本机。只有授权的模型步骤才会把指定文本发送给模型服务。</aside>}
-          {isPrivate && !isSignIn && privateStatus === 204 && <aside className="jl-root-notice"><strong>个人工作台</strong>：这里仅显示你自己的记录，与公开样本分开保存。</aside>}
           {privateUnavailable ? <section className="jl-panel stack-md" aria-label="个人工作台暂不可用">
-            <h1>{privateStatus === 401 ? "请重新登录" : privateStatus === 403 ? "此账号尚未开通个人工作台" : "暂时无法连接个人工作台"}</h1>
-            <p>{privateStatus === 403 ? "可以联系维护者开通，或换用已受邀的账号。" : "你的已保存记录不会因本次访问失败而被清除。"}</p>
-            <div className="jl-inline"><a href={workspacePath("/sign-in")} className="button">前往登录</a><a href={publicEntryHref()} className="button-secondary">浏览公开样本</a></div>
+            <h1>{privateStatus === 401 ? "请重新登录" : privateStatus === 403 ? "无法打开账号资料" : "暂时无法连接个人工作台"}</h1>
+            <p>{privateStatus === 403 ? "请确认已完成邮箱验证，或重新登录。" : "你的已保存记录不会因本次访问失败而被清除。"}</p>
+            <div className="jl-inline"><a href={workspacePath("/sign-in")} className="button">前往登录</a></div>
           </section> : children}
         </main>
         <footer className="shell site-footer">
           <span>JobLens · 基于真实经历和真实岗位做判断</span>
-          {!isPublicDemo && !isPrivate && <Link href="/quality">模型质量检查（维护用）</Link>}
+          {!personalProduct() && !isPublicDemo && !isPrivate && <Link href="/quality">模型质量检查（维护用）</Link>}
           {isPrivate && !isSignIn && (privateStatus === 204 || privateStatus === 403) && <PrivateSignOutButton />}
           {release && <span>{release}</span>}
         </footer>

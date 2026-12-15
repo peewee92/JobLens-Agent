@@ -56,6 +56,6 @@ export const readWorkspaceOwner = cache(async (): Promise<string | null> => {
   if (error && ![401, 403].includes(error.status ?? 0)) throw new Error("Private sign-in is unavailable");
   if (!data?.session || !validCloudOwner(data.user?.id)) return null;
   const email = normalizeSignInEmail(data.user.email);
-  if (email && workspaceCodeRecipients(process.env.JOBLENS_CLOUD_CODE_EMAILS).has(email) && data.user.emailVerified !== true) return null;
+  if (!email || ((process.env.JOBLENS_OPEN_REGISTRATION === "1" || workspaceCodeRecipients(process.env.JOBLENS_CLOUD_CODE_EMAILS).has(email)) && data.user.emailVerified !== true)) return null;
   return data.user.id;
 });

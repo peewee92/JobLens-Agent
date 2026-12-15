@@ -1,3 +1,5 @@
+import {personalProduct} from "@/lib/product";
+import {PersonalSettings} from "@/components/personal-model";
 import Link from "next/link";
 import {ModelConnection} from "@/components/model-connection";
 import {PageHeading} from "@/components/ui/patterns";
@@ -7,6 +9,7 @@ import {publicDemoEnabled} from "@/lib/public-demo";
 export const dynamic = "force-dynamic";
 
 export default function ConnectPage() {
+  if (personalProduct()) return <PersonalSettings />;
   return publicDemoEnabled() ? <ModelConnection /> : <>
     <PageHeading kicker="求职工作台" title="模型设置" description="本地使用后端的模型配置。此页不会发出调用。" />
     <Panel className="stack-sm">

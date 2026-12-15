@@ -12,7 +12,7 @@ function source(relative: string) {
 test("job preparation exposes the application workspace entry", () => {
   const page = source("app/jobs/[id]/prepare/page.tsx");
   assert.match(page, /ApplicationWorkspaceEntry/);
-  assert.match(page, /统一查看岗位简历、面试、行动、经历补充与投递状态/);
+  assert.match(page, /统一查看岗位简历、面试、行动与经历补充/);
 });
 
 test("application workspace renders deterministic next action and execution facts", () => {
@@ -39,18 +39,11 @@ test("application workspace lets the user save and explicitly review a grounded 
   assert.match(reviewProxy, /resume-variants\/\$\{encodeURIComponent\(variantId\)\}\/review/);
 });
 
-test("application workspace lets the user explicitly update application status", () => {
+test("preparation keeps history without a manual application tracking entry", () => {
   const page = source("app/applications/[id]/page.tsx");
-  const controls = source("components/application-status-controls.tsx");
-  const proxy = source("app/api/application-workspaces/[id]/status/route.ts");
-
-  assert.match(page, /ApplicationStatusControls/);
-  assert.match(controls, /投递状态只由你显式更新/);
-  assert.match(controls, /expectedStatus: currentStatus/);
-  assert.match(controls, /newStatus: selectedStatus/);
-  assert.match(controls, /useProgressRequest/);
-  assert.doesNotMatch(controls, /Date.now/);
-  assert.match(proxy, /application-workspaces\/\$\{encodeURIComponent\(id\)\}\/status/);
+  assert.doesNotMatch(page, /ApplicationStatusControls|投递状态/);
+  assert.match(page, /PersonalAnalysis/);
+  assert.match(page, /历史分析与准备记录/);
 });
 
 test("application workspace can create and advance real execution actions", () => {
