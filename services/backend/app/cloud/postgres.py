@@ -3,6 +3,12 @@ from __future__ import annotations
 
 import certifi
 from sqlalchemy.engine import URL
+from collections.abc import Mapping
+
+
+def workspace_provisioning_enabled(environ: Mapping[str, str]) -> bool:
+    """Keep new-user workspaces available independently of public signup."""
+    return environ.get("JOBLENS_WORKSPACE_PROVISIONING", environ.get("JOBLENS_OPEN_REGISTRATION", "0")) == "1"
 
 
 def verified_postgres(url: URL) -> URL:
@@ -28,7 +34,15 @@ def workspace_provisioner(url: URL, role_secret: bytes):
     if len(role_secret) < 32:
         raise RuntimeError("Missing dedicated workspace role secret")
     migrations = Path(__file__).resolve().parents[2] / "alembic"
-    admin = create_engine(url, pool_size=1, max_overflow=0, pool_pre_ping=True, hide_parameters=True)
+    admin = create_engine(url, pool_size=1, max_overflow=0, pool_pre_ping=True, hide_parameters=True,
+                          connect_args={"connect_timeout": 8})
+    # Verify this dedicated connection before the deployment is considered healthy.
+    try:
+        with admin.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception:
+        admin.dispose()
+        raise RuntimeError("Registration database is unavailable") from None
     gate = Lock()
 
     @lru_cache(maxsize=12)

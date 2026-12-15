@@ -24,7 +24,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.cloud.private_app import create_private_app
-from app.cloud.postgres import verified_postgres
+from app.cloud.postgres import verified_postgres, workspace_provisioning_enabled
 from app.db.context import DatabaseContext
 
 
@@ -71,7 +71,7 @@ def hosted_app():
     existing = load_workspaces(os.environ.get("JOBLENS_CLOUD_WORKSPACES") or "{}")
     secret = os.environ.get("JOBLENS_CLOUD_PROXY_SECRET", "").encode()
     provision = None
-    if os.getenv("JOBLENS_OPEN_REGISTRATION") == "1":
+    if workspace_provisioning_enabled(os.environ):
         raw = os.environ["JOBLENS_REGISTRATION_DATABASE_URL"]
         url = database_url(raw)
         key = os.environ["JOBLENS_REGISTRATION_ROLE_SECRET"].encode()
