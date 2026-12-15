@@ -1,7 +1,13 @@
 """Explicit one-job semantic command, frozen facts, existing workflow and report builder."""
 from app.application.evidence_retrieval.strategy import RETRIEVAL_VERSION
+from app.application.evidence_retrieval.models import (
+    CandidateEvidence, EvidenceRelevanceTier, EvidenceRetrievalBasis, JobEvidenceRetrievalResult,
+)
+from app.application.career_context.models import EvidenceDetail
+from app.domain.career_context import EvidenceType
+from app.domain.job_requirements import RequirementType
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from hashlib import sha256
 from types import SimpleNamespace
 from app.application.job_requirements.call_models import RequirementCallConflict, digest
@@ -14,8 +20,26 @@ from app.application.match_report import BuildJobMatchReportUseCase
 from app.workflows.semantic_match import SemanticMatchWorkflow, MATCHER_VERSION, PROMPT_VERSION
 
 
+def include_confirmed_examples(result: JobEvidenceRetrievalResult, entries: tuple[EvidenceDetail, ...]):
+    """No retrieval hit is not a gap. Offer a bounded, indirect set from the confirmed profile."""
+    examples = tuple(CandidateEvidence(
+        e.id, e.key, e.type, e.summary, e.source, EvidenceRelevanceTier.RELATED,
+        EvidenceRetrievalBasis.RELATED_CAPABILITY_HINT, (), "待核对的已确认经历"
+    ) for e in entries)
+    education = tuple(e for e in examples if e.evidence_type == EvidenceType.EDUCATION)[:12]
+    work = tuple(e for e in examples if e.evidence_type != EvidenceType.EDUCATION)[:12]
+    rows = tuple(
+        item if item.candidates else replace(
+            item, candidates=education if item.type == RequirementType.EDUCATION else work
+        ) for item in result.requirements
+    )
+    return replace(result, requirements=rows, candidate_count=sum(len(r.candidates) for r in rows))
+
+
 class AuthorizedSemanticMatch:
-    def __init__(self, *, settings, eligibility, evidence, jobs, journal, uow_factory, traces, matcher_factory):
+    def __init__(self, *, settings, eligibility, evidence, jobs, journal, uow_factory, traces, matcher_factory, context=None, requirements=None):
+        self.context, self.requirements = context, requirements
+        self.personal = getattr(settings, "personal_ai", False)
         self.settings, self.eligibility, self.evidence, self.jobs = settings, eligibility, evidence, jobs
         self.journal, self.uow_factory, self.traces, self.matcher_factory = journal, uow_factory, traces, matcher_factory
 
@@ -26,13 +50,21 @@ class AuthorizedSemanticMatch:
         # Both runners are read-only; the workflow also checks their frozen identities.
         eligibility, evidence = self.eligibility.execute(job_id), self.evidence.execute(job_id)
         SemanticMatchWorkflow._validate_input_identity(eligibility=eligibility, evidence=evidence)
+        if self.personal:
+            profile = self.context.get_current_profile()
+            extraction = self.requirements.get_latest(job_id)
+            if (not profile or profile.id != eligibility.profile_id or not extraction
+                    or not extraction.user_confirmation_id or extraction.extraction_id != eligibility.extraction_id):
+                from app.application.semantic_match.errors import SemanticMatchInputsNotReadyError
+                raise SemanticMatchInputsNotReadyError("Confirm current facts first.")
+            evidence = include_confirmed_examples(evidence, profile.evidence)
         candidates = {item.requirement_id: item.candidates for item in evidence.requirements}
         preview = []
         model_inputs = []
-        if eligibility.eligibility is not EligibilityDecision.BLOCKED:
+        if self.personal or eligibility.eligibility is not EligibilityDecision.BLOCKED:
             for item in eligibility.requirements:
                 selected = candidates[item.requirement_id]
-                if needs_semantic_model(item.status, selected):
+                if self.personal or needs_semantic_model(item.status, selected):
                     model_inputs.append(semantic_requirement_input(item, selected))
                     preview.append(dict(requirementId=item.requirement_id, requirementText=item.original_text,
                         candidates=[dict(evidenceId=c.evidence_id, summary=c.summary) for c in selected]))
@@ -52,7 +84,7 @@ class AuthorizedSemanticMatch:
             blocked = "semantic_model_not_needed"
         elif s.semantic_match_provider.strip().casefold() != "openai" or not s.openai_api_key or not snapshot["model"]:
             blocked = "live_provider_not_configured"
-        elif len(json.dumps(semantic_input_payload(tuple(model_inputs)), ensure_ascii=False)) > 12000 or len(preview) > 50:
+        elif len(json.dumps(semantic_input_payload(tuple(model_inputs)), ensure_ascii=False)) > (48000 if self.personal else 12000) or len(preview) > 50:
             blocked = "semantic_input_outside_call_limit"
         return dict(executionMode="offline" if s.semantic_match_provider.strip().casefold() == "fixture" else "authorized",
             jobId=job_id, planDigest=digest(snapshot), available=blocked is None, blockerCode=blocked,
@@ -82,8 +114,8 @@ class AuthorizedSemanticMatch:
         try:
             with self.matcher_factory(command.action_id, snapshot) as matcher:
                 workflow = SemanticMatchWorkflow(matcher=matcher, trace_uow_factory=self.traces)
-                runner = SimpleNamespace(execute=lambda _: workflow.execute(eligibility=eligibility, evidence=evidence))
-                BuildJobMatchReportUseCase(runner, eligibility=SimpleNamespace(execute=lambda _: eligibility),
+                runner = SimpleNamespace(execute=lambda _: workflow.execute(eligibility=eligibility, evidence=evidence, assess_all=self.personal))
+                BuildJobMatchReportUseCase(runner, eligibility=None if self.personal else SimpleNamespace(execute=lambda _: eligibility),
                     jobs=self.jobs, uow_factory=lambda: self.uow_factory(command.action_id)).execute(job_id)
         except InvalidSemanticMatcherOutputError:
             self.journal.fail(command.action_id, "semantic_output_not_grounded")

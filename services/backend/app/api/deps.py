@@ -1408,7 +1408,8 @@ def get_authorized_semantic_match(
     from app.byok.calls import transport_factory
     configured = model_settings(get_settings())
     journal = SqlAlchemySemanticCalls(session_factory())
-    return AuthorizedSemanticMatch(settings=configured, eligibility=eligibility, evidence=evidence,
+    return AuthorizedSemanticMatch(settings=configured, context=get_career_context_query_repository(),
+        requirements=get_job_requirement_query_repository(), eligibility=eligibility, evidence=evidence,
         jobs=jobs, journal=journal,
         uow_factory=lambda action: AuthorizedSemanticUnitOfWork(session_factory(), action),
         traces=get_trace_uow_factory(), matcher_factory=authorized_semantic_factory(configured, journal, **({"transport_factory": transport_factory()} if transport_factory() else {})))

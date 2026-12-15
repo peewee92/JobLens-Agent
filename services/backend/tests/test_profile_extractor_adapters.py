@@ -136,7 +136,10 @@ def test_openai_adapter_supports_chat_completions_gateway_controls() -> None:
     assert "Read the entire resume" in prompt
     assert "Prioritize concrete project or work evidence" in prompt
     assert "never cite an unrelated evidence item" in prompt
-    assert "at most 8 evidence items and 8 skills" in prompt
+    assert "at most 12 evidence items and 8 skills" in prompt
+    assert "Reserve an education evidence item" in prompt
+    assert "Cover distinct employers" in prompt
+    assert "Every metric in a summary must appear in its own evidenceSpan" in prompt
     evidence_keys = structured["schema"]["$defs"]["_SkillOutput"]["properties"]["evidenceKeys"]
     assert "Copy exact evidence[].key values" in evidence_keys["description"]
     assert result.output.skills[0].name == "React"

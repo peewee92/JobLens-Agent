@@ -47,7 +47,7 @@ from app.domain.job_requirements import RequirementType
 TraceUnitOfWorkFactory = Callable[[], AbstractTraceUnitOfWork]
 
 MATCHER_VERSION = "semantic-match-v2"
-PROMPT_VERSION = "semantic-match-v5"
+PROMPT_VERSION = "semantic-match-v7"
 
 # Only the anchored four-part clause seen in the BOSS regression. The
 # alternative belongs to the language list, not to the three requirements after it.
@@ -181,6 +181,7 @@ class SemanticMatchWorkflow:
         *,
         eligibility: JobEligibilityResult,
         evidence: JobEvidenceRetrievalResult,
+        assess_all: bool = False,
     ) -> JobSemanticMatchResult:
         self._validate_input_identity(eligibility=eligibility, evidence=evidence)
         evidence_by_requirement = {
@@ -191,6 +192,9 @@ class SemanticMatchWorkflow:
 
         for item in eligibility.requirements:
             candidate_set = evidence_by_requirement[item.requirement_id]
+            if assess_all:
+                provider_inputs.append(semantic_requirement_input(item, candidate_set.candidates))
+                continue
             if item.status is RequirementFitStatus.MATCHED:
                 deterministic[item.requirement_id] = SemanticRequirementAssessment(
                     requirement_id=item.requirement_id,
@@ -334,6 +338,14 @@ class SemanticMatchWorkflow:
                 if unverified:
                     verdict = SemanticMatchVerdict.PARTIAL
                     reason = f"这条要求需同时满足多项条件；当前引用尚不能核实{'、'.join(unverified)}，不能据此判定整条要求已满足。"
+            cited_ids = provider_item.evidence_ids
+            if assess_all and eligibility_item.status is RequirementFitStatus.MISSING:
+                verdict, cited_ids = SemanticMatchVerdict.NOT_MATCHED, ()
+                reason = "明确冲突：" + eligibility_item.reason
+            elif assess_all and eligibility_item.status is RequirementFitStatus.MATCHED:
+                verdict, cited_ids = SemanticMatchVerdict.MATCHED, eligibility_item.evidence_ids
+                if provider_item.verdict is not SemanticMatchVerdict.MATCHED:
+                    reason = "已核实：" + eligibility_item.reason
             deterministic[requirement_input.requirement_id] = SemanticRequirementAssessment(
                 requirement_id=eligibility_item.requirement_id,
                 requirement_index=eligibility_item.requirement_index,
@@ -343,10 +355,11 @@ class SemanticMatchWorkflow:
                 normalized_capability=eligibility_item.normalized_capability,
                 eligibility_status=eligibility_item.status,
                 verdict=verdict,
-                evidence_ids=provider_item.evidence_ids,
+                evidence_ids=cited_ids,
                 profile_fact_refs=eligibility_item.profile_fact_refs,
                 reason=reason,
-                source=SemanticAssessmentSource.PROVIDER,
+                source=(SemanticAssessmentSource.DETERMINISTIC if assess_all and eligibility_item.status is RequirementFitStatus.MISSING
+                        else SemanticAssessmentSource.PROVIDER),
                 candidate_count=len(requirement_input.candidates),
             )
 

@@ -66,6 +66,8 @@ class PublicBoundary:
         if scope['type'] != 'http':
             return await self.app(scope, receive, send)
         path, method = scope['path'], scope['method']
+        if path.startswith("/api/v1/ai/"):
+            return await error("personal_only", 403, "请登录后使用个人分析。")(scope, receive, send)
         if path.rstrip('/') == CAPTURE_PATH:
             return await error('url_capture_forbidden', 403, '公开演示不开放岗位链接抓取。')(scope, receive, send)
         if path == '/api/v1/health' and method == 'GET':

@@ -10,6 +10,7 @@ from app.application.profile_extraction.models import (
     ProfileExtractionOutput,
     ProposedEvidence,
 )
+from app.domain.career_context import EvidenceType
 
 _INLINE_MARKDOWN_FORMATTING = frozenset({"*", "`"})
 _MIN_FORMAT_ALIGNMENT_CHARS = 8
@@ -46,9 +47,64 @@ def validate_profile_extraction_output(
 def recover_partial_profile_output(
     resume_text: str, output: ProfileExtractionOutput,
 ) -> tuple[ProfileExtractionOutput, int, int]:
-    """For local interactive review only: retain grounded items after span mismatch."""
+    """For interactive review only. Never write recovered excerpts as confirmed facts."""
     validated, omitted_evidence, omitted_skills = _validate_profile_output(resume_text, output, allow_partial=True)
-    return _review_specialty_durations(resume_text, validated), omitted_evidence, omitted_skills
+    reviewed = _review_specialty_durations(resume_text, validated)
+    return _review_excerpts(resume_text, reviewed), omitted_evidence, omitted_skills
+
+
+_NUMBER = re.compile(r"(?<![a-zA-Z\d.])\d+(?:\.\d+)?[%+]?")
+
+
+def _review_excerpts(text: str, draft: ProfileExtractionOutput) -> ProfileExtractionOutput:
+    """Repair citations only with contiguous, unambiguous source text."""
+    warnings = list(draft.warnings)
+    evidence = []
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    headline = draft.headline
+    if headline == "职业背景草稿":
+        # A duration in the generated headline was blocked. Only copy an explicit
+        # header, not a role inferred from an employer, skill or project later on.
+        for line in lines[:2]:
+            title = re.match(r"^(?:\*\*([^*]{2,100})\*\*|(?:求职方向|职业定位)[:：]\s*(.{2,100})$)", line)
+            if title:
+                role = title.group(1) or title.group(2)
+                if not re.search(_DURATION, role) and re.search(r"工程师|开发者|经理|设计师|架构师|分析师|Engineer", role, re.I):
+                    headline = role
+                    warnings.append("模型的职业定位含未核实年限，已改用简历抬头原文，请核对。")
+                    break
+        if headline == draft.headline:
+            warnings.append("未确认职业定位，请编辑后再保存。")
+
+    for item in draft.evidence:
+        numbers = set(_NUMBER.findall(item.summary))
+        if not numbers.issubset(_NUMBER.findall(item.evidence_span)):
+            # Metrics often occur at the end of the same bullet. Never borrow
+            # a number from another job or from an ambiguous repeated quote.
+            matches = [line for line in lines if item.evidence_span in line]
+            if (len(matches) == 1 and len(matches[0]) <= 1000
+                    and numbers.issubset(_NUMBER.findall(matches[0]))):
+                item = replace(item, evidence_span=matches[0])
+            else:
+                warnings.append(f"经历 {item.key} 的数字缺少对应原文，已改用原文摘录，请核对。")
+                item = replace(item, summary=item.evidence_span)
+        evidence.append(item)
+
+    if not any(e.type == EvidenceType.EDUCATION for e in evidence):
+        headings = [i for i, line in enumerate(lines) if line.strip("#* ：:") in ("教育背景", "教育经历")]
+        if headings:
+            i = headings[0] + 1
+            row = lines[i].strip("* ") if i < len(lines) else ""
+            # Only a single explicit education record. Never infer a degree
+            # from a school, course or job requirement.
+            if (row and len(headings) == 1 and (i + 1 == len(lines) or lines[i + 1].startswith("#"))
+                    and re.fullmatch(r".{1,80}(?:大学|学院|学校)\s*[|｜]\s*[^|｜]{1,80}[|｜]\s*(?:专科|大专|本科|硕士|博士)", row)
+                    and all(e.key != "resume-education" for e in evidence)):
+                evidence.append(ProposedEvidence("resume-education", EvidenceType.EDUCATION, row, "resume", row))
+                warnings.append("模型漏掉了教育经历，已附简历原文摘录，请核对后再保存。")
+            else:
+                warnings.append("简历有教育信息，但模型未提取。请在详细编辑中核对并补充。")
+    return replace(draft, headline=headline, evidence=tuple(evidence), warnings=tuple(warnings))
 
 
 def _specialty_duration_quotes(text: str) -> tuple[str, ...]:

@@ -1,11 +1,16 @@
 """Public HTTPS only: pin validated IP at connect time, preserve TLS/SNI hostname."""
 import ipaddress
+import os
 import socket
 import ssl
 from urllib.parse import urlsplit
 import httpcore
 import httpx
 from httpcore._backends.sync import SyncBackend
+
+
+DEEPSEEK_HOST = "api.deepseek.com"
+_PROXY_POOL = ipaddress.ip_network("198.18.0.0/15")
 
 
 class ProviderDestinationRejected(ValueError):
@@ -24,11 +29,19 @@ def validate_url(value):
 def public_addresses(host):
     try:
         addresses = list(dict.fromkeys(item[4][0] for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)))
-        if not addresses or any(not ipaddress.ip_address(a).is_global or ipaddress.ip_address(a).ipv4_mapped is not None
-                                for a in addresses if isinstance(ipaddress.ip_address(a), ipaddress.IPv6Address)):
-            raise ValueError('地址不可用')
-        if not addresses or any(not ipaddress.ip_address(a).is_global or ipaddress.ip_address(a).is_multicast or ipaddress.ip_address(a).is_reserved for a in addresses):
-            raise ValueError('地址不可用')
+        if not addresses:
+            raise ValueError("empty DNS response")
+        # A local TUN proxy can return a synthetic benchmark address for the official
+        # endpoint. Never allow literals, other names, mixed answers or hosted use.
+        from app.byok.context import current_model
+        session = current_model.get()
+        ips = [ipaddress.ip_address(a) for a in addresses]
+        if (host == DEEPSEEK_HOST and os.getenv("JOBLENS_LOCAL_PRODUCT") == "1"
+                and session and session.seed == "personal" and all(ip in _PROXY_POOL for ip in ips)):
+            return addresses
+        if any(not ip.is_global or ip.is_multicast or ip.is_reserved
+               or getattr(ip, "ipv4_mapped", None) is not None for ip in ips):
+            raise ValueError("non-public DNS response")
         return addresses
     except (OSError, ValueError) as exc:
         raise ProviderDestinationRejected('模型地址必须解析到公共网络，不能使用本机或内网地址') from exc

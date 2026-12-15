@@ -1,9 +1,10 @@
 """Bounded physical dispatch, scoped to the current session. No retries or fallbacks."""
 from contextlib import contextmanager
 from threading import BoundedSemaphore
+import json
 import httpx
 from app.byok.context import current_model
-from app.byok.transport import PublicTransport
+from app.byok.transport import DEEPSEEK_HOST, PublicTransport
 from app.demo.sessions import DemoError
 
 slots = BoundedSemaphore(2)
@@ -11,7 +12,7 @@ slots = BoundedSemaphore(2)
 @contextmanager
 def execution(state):
     with state.lock:
-        if state.sends >= 20:
+        if state.sends >= 20 and state.seed != "personal":
             raise DemoError('model_session_call_limit', 429, '当前临时会话已达二十次请求上限，请导出资料。')
         if state.busy:
             raise DemoError('model_busy', 409, '当前模型操作尚未结束。')
@@ -28,6 +29,23 @@ def execution(state):
         slots.release()
 
 
+def deepseek_chat(request):
+    """DeepSeek JSON mode: supply the same schema in the prompt, still validate the result locally."""
+    body = json.loads(request.content)
+    schema = body["response_format"]["json_schema"]["schema"]
+    body["response_format"] = {"type": "json_object"}
+    body["messages"][0]["content"] += (
+        "\nRespond with a single valid json object matching this JSON Schema. "
+        "Do not output the schema itself, Markdown or extra keys. Use the declared property names exactly.\n"
+        + json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
+    )
+    body["max_tokens"] = body.pop("max_completion_tokens")
+    body["thinking"] = {"type": "enabled" if body.pop("enable_thinking", False) else "disabled"}
+    headers = request.headers.copy()
+    headers.pop("content-length", None)
+    return httpx.Request(request.method, request.url, json=body, headers=headers, extensions=request.extensions)
+
+
 class OnceTransport(httpx.BaseTransport):
     def __init__(self, state):
         self.state = state
@@ -39,6 +57,8 @@ class OnceTransport(httpx.BaseTransport):
         self.sent = True
         with self.state.lock:
             self.state.sends += 1
+        if self.state.seed == "personal" and request.url.host == DEEPSEEK_HOST:
+            request = deepseek_chat(request)
         response = self.inner.handle_request(request)
         # Even an untrusted compatible service must not echo its received credential into a trace.
         response.read()

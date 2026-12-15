@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.application.career_context.models import EvidenceDetail
 from app.application.eligibility import (
     EligibilityDecision,
     JobEligibilityResult,
@@ -32,6 +33,8 @@ from app.application.semantic_match import (
     SemanticMatchVerdict,
 )
 from app.db.base import Base
+from app.application.semantic_match.authorized import include_confirmed_examples
+from app.application.semantic_match.call_boundary import semantic_input_payload, semantic_requirement_input
 from app.db.models import TraceSpanORM
 from app.domain.career_context import EvidenceType
 from app.domain.job_requirements import RequirementImportance, RequirementType
@@ -113,6 +116,32 @@ def _related_retrieval() -> JobEvidenceRetrievalResult:
     )
 
 
+def test_personal_match_sees_later_projects_once_and_scopes_education() -> None:
+    hits = _related_retrieval()
+    empty = replace(hits.requirements[0], candidates=())
+    school = replace(empty, type=RequirementType.EDUCATION, requirement_id="education")
+    jobs = tuple(EvidenceDetail(str(i), str(i), EvidenceType.PROJECT, f"独立完成项目{i}", "resume")
+                 for i in range(8))
+    degree = EvidenceDetail("d", "degree", EvidenceType.EDUCATION, "软件工程本科", "resume")
+    retrieved = include_confirmed_examples(
+        replace(hits, requirements=(empty, replace(empty, requirement_id="other"), school, *hits.requirements)),
+        (*jobs, degree),
+    )
+    first, second, education, direct = retrieved.requirements
+    assert [c.evidence_id for c in first.candidates] == [j.id for j in jobs]
+    assert all(c.relevance_tier == EvidenceRelevanceTier.RELATED for c in first.candidates)
+    assert [c.evidence_id for c in education.candidates] == ["d"]
+    assert direct == hits.requirements[0] and retrieved.candidate_count == 18
+    item = _eligibility().requirements[0]
+    payload = semantic_input_payload(tuple(
+        semantic_requirement_input(replace(item, requirement_id=r.requirement_id), r.candidates)
+        for r in (first, second, education)
+    ))
+    assert payload["evidence"]["7"]["summary"] == jobs[-1].summary
+    assert str(payload).count(jobs[-1].summary) == 1
+    assert [c["evidenceId"] for c in payload["requirements"][2]["candidates"]] == ["d"]
+
+
 def _workflow(
     factory: sessionmaker[Session],
     matcher: AbstractSemanticMatcher,
@@ -165,14 +194,14 @@ def test_related_mcp_evidence_can_be_partial_but_cannot_override_blocked(
     assert result.assessments[0].profile_fact_refs == ()
     assert result.provider_calls == 1
     assert result.trace_runs_created == 1
-    assert result.prompt_version == "semantic-match-v5"
+    assert result.prompt_version == "semantic-match-v7"
     assert result.trace_run_id is not None
 
     with session_factory() as session:
         trace = session.get(TraceSpanORM, result.trace_run_id)
         assert trace is not None
         assert trace.capability == "semantic_match"
-        assert trace.prompt_version == "semantic-match-v5"
+        assert trace.prompt_version == "semantic-match-v7"
         assert trace.output["assessments"][0]["verdict"] == "partial"
         assert trace.input_refs["jobId"] == "job_1"
         assert trace.input_refs["candidateEvidenceIds"] == ["ev_tools"]

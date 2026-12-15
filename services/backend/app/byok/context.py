@@ -40,7 +40,8 @@ def model_settings(base=None):
         return base
     with state.lock:
         c = state.connection
-        values = dict(openai_api_key=c.apiKey.get_secret_value() if c else '',
+        values = dict(personal_ai=state.seed == "personal", personal_requirement_skill_proof=state.seed == "personal",
+                      openai_api_key=c.apiKey.get_secret_value() if c else '',
                       openai_base_url=c.baseUrl if c else 'https://unconfigured.invalid/v1',
                       byok_connection_version=str(state.version),
                       requirement_extractor_fallback_provider='disabled', career_intent_provider='disabled')

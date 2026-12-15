@@ -459,11 +459,19 @@ _SYSTEM_PROMPT = """You extract a reviewable career Profile proposal from resume
 
 Rules:
 - Extract only facts explicitly supported by the resume.
+- Use the stated professional title and evidenced strengths for headline. Never put
+  durations or dates in the headline. Do not infer a new role.
+- Reserve an education evidence item for each explicit education record before
+  allocating work and project items. Preserve school, major and degree verbatim.
+- Cover distinct employers and personal projects before adding multiple bullets
+  from the same role. Identify each employer or project in its summary when stated.
+- Keep titles, summaries and warnings in the language of the resume.
 - Never invent companies, projects, achievements, years, metrics, or skills.
 - Read the entire resume before choosing evidence; the headline and skill list
   must not crowd out the detailed work and project sections.
-- Return at most 8 evidence items and 8 skills. For each evidence item, cite the
-  shortest sufficient verbatim excerpt, not an entire bullet or paragraph.
+- Return at most 12 evidence items and 8 skills. Cite the shortest sufficient
+  verbatim excerpt. Every metric in a summary must appear in its own evidenceSpan.
+  If outcomes are in another bullet, use a separate item or omit those outcomes.
 - Prioritize concrete project or work evidence: what the person owned, built,
   implemented, shipped or validated, and any explicitly stated outcome. When
   multiple projects are documented, cover distinct projects before repeating
@@ -483,6 +491,7 @@ Rules:
   For example, if evidence[0].key is "e1", use ["e1"], never ["evidence.0"], ["0"], or ["evidence[0]"].
   Before returning, check that every referenced key appears in evidence[].key.
 - Use the strongest relevant evidence for each skill; never cite an unrelated evidence item.
+  Each named technology in a skill group must be supported by the cited items.
   Omit unsupported or redundant skills rather than using up the response on a skill inventory.
 - Do not infer target roles, salary, city, remote preference, or other SearchIntent fields.
 - Use source='resume'.

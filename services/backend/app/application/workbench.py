@@ -88,7 +88,7 @@ class GetWorkbenchUseCase:
         elif run and run.status in {"blocked", "failed", "stale"}:
             action = WorkbenchAction("repair_run", "查看分析阻断和修复入口", "保留已经完成的结果，先核对失败原因。", run_href)
         elif view.workspaces:
-            action = WorkbenchAction("continue_execution", "继续岗位准备", "优先完成已有行动；真实投递结果由你手动记录。", f"/applications/{quote(view.workspaces[0].workspace_id, safe='')}")
+            action = WorkbenchAction("continue_execution", "继续岗位准备", "继续修改简历、准备面试，或完成已有行动。", f"/applications/{quote(view.workspaces[0].workspace_id, safe='')}")
         else:
             action = WorkbenchAction("analyze_jobs", "选择岗位并检查分析输入", "最多选择 50 个岗位；只读比较已有报告，缺少输入时先修复。", "/agent")
         return Workbench(view, action)

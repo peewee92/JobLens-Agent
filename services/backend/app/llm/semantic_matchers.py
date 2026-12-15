@@ -393,9 +393,13 @@ _SYSTEM_PROMPT = """Judge how well each supplied Profile Evidence candidate supp
 Rules:
 - Use only the supplied JobRequirement and candidate Evidence as career facts. You may use general technical/domain knowledge only to judge the relationship between capabilities explicitly named in those inputs; never invent unstated career facts.
 - Return each requested requirement exactly once and in the same order.
+- If evidence is supplied as a dictionary, look up each candidate's evidenceId there.
+  Use project names or concrete descriptions in reasons, never opaque IDs such as E01 or R02.
 - Copy requirementId and evidenceIds exactly from the input. For each assessment, cite only IDs listed in that requirement's own candidates; do not copy evidence from another requirement unless it is also a candidate for this one.
 - matched means cited Evidence explicitly demonstrates the requirement.
 - Preserve the logical operator in originalText. An explicit "X or Y" (或、任选其一、同等或等效条件) is satisfied by either branch; never call one alternative "half" of the requirement or require both. Judge any shared qualifier separately. If the evidence supports one alternative but not the shared context, name only the missing context when explaining a partial verdict.
+- Explain the concrete advantage, remaining gap or uncertainty in each reason.
+  Distinguish lack of evidence from an actual conflict and name what to verify first.
 - Write the reason in the language of originalText; keep technical identifiers and any quoted words verbatim.
 - related-only Evidence can never justify matched.
 - A technology listed in a stack or mentioned in an interface-design role does not by itself demonstrate hands-on proficiency or ownership of implementation.

@@ -24,25 +24,30 @@ def semantic_requirement_input(
 
 
 def semantic_input_payload(requirements: tuple[SemanticRequirementInput, ...]) -> dict[str, object]:
-    return {
-        "requirements": [
-            {
-                "requirementId": item.requirement_id,
-                "type": item.type.value,
-                "importance": item.importance.value,
-                "originalText": item.original_text,
-                "normalizedCapability": item.normalized_capability,
-                "candidates": [
-                    {
-                        "evidenceId": candidate.evidence_id,
-                        "evidenceType": candidate.evidence_type.value,
-                        "summary": candidate.summary,
-                        "relevanceTier": candidate.relevance_tier.value,
-                        "retrievalBasis": candidate.retrieval_basis.value,
-                    }
-                    for candidate in item.candidates
-                ],
-            }
-            for item in requirements
-        ]
-    }
+    # Long personal shortlists recur across many requirements. Send each summary
+    # once, while keeping citation permission and relevance per requirement.
+    shared = any(len(item.candidates) > 3 for item in requirements)
+    evidence: dict[str, dict[str, str]] = {}
+
+    def reference(candidate: SemanticCandidateInput):
+        fields = {"summary": candidate.summary, "evidenceType": candidate.evidence_type.value}
+        if shared:
+            evidence[candidate.evidence_id] = fields
+        return {
+            "evidenceId": candidate.evidence_id,
+            "relevanceTier": candidate.relevance_tier.value,
+            "retrievalBasis": candidate.retrieval_basis.value,
+            **({} if shared else fields),
+        }
+
+    rows = [
+        {
+            "requirementId": item.requirement_id,
+            "type": item.type.value,
+            "importance": item.importance.value,
+            "originalText": item.original_text,
+            "normalizedCapability": item.normalized_capability,
+            "candidates": [reference(c) for c in item.candidates],
+        } for item in requirements
+    ]
+    return {"requirements": rows, **({"evidence": evidence} if shared else {})}
