@@ -300,7 +300,7 @@ export function ResumeProposalPanel({
     : state.message && <ActionFeedback tone={state.kind === "error" ? "danger" : "info"}>{state.message}</ActionFeedback>;
 
   return (
-    <section className="panel proposal-panel" aria-labelledby="resume-proposal-title">
+    <section className="panel proposal-panel stack-md" aria-labelledby="resume-proposal-title">
       <div className="section-heading-row">
         <div>
           <p className="eyebrow">第 1 步 · {byok ? "添加简历文字" : "上传简历"}</p>
@@ -323,7 +323,7 @@ export function ResumeProposalPanel({
           <Button variant="secondary" disabled={busy || disabled} onClick={() => void checkResult(lastDraft)}>恢复上次解析草稿</Button>
           <small>仅读取本次连接中的原始结果，不包含手动修改，不会再次收费。</small>
         </div>}
-      {!byok && !unavailable && <form className="proposal-file-form" method="post" onSubmit={proposeFile}>
+      {!byok && !unavailable && <form className="proposal-file-form stack-sm" method="post" onSubmit={proposeFile}>
         <div
           className={`file-field compact-file-field drop-file-field${isDraggingFile ? " is-dragging" : ""}`}
           onDragEnter={(event) => {
@@ -357,7 +357,7 @@ export function ResumeProposalPanel({
 
       {!unavailable && <details className="resume-text-option" open={byok || (personal && source === "text") || undefined}>
         <summary>{personal ? "查看或粘贴简历文字" : byok ? "粘贴简历文字" : "也可以粘贴简历文字"}</summary>
-      <form method="post" onSubmit={propose}>
+      <form className="stack-sm" method="post" onSubmit={propose}>
         <div className="field">
           <label htmlFor="resumeText">简历纯文本</label>
           <textarea
@@ -387,7 +387,7 @@ export function ResumeProposalPanel({
       {usage && <p className="muted-copy">{usage}</p>}
       {personal && resumeText.length > 12000 && <p role="alert">文字超出 12000 字，请先精简后再解析。</p>}
       {connect && <ModelDialog onClose={() => setConnect(false)} onSaved={() => { setConnect(false); void propose(); }} />}
-      {callPlan && <section className="notice" aria-label="确认本次模型调用">
+      {callPlan && <section className="notice stack-sm" aria-label="确认本次模型调用">
         <h3>确认本次模型调用</h3>
         <p>简历文本将发给 {callPlan.destination ? `${callPlan.destination} 的 ` : ""}{callPlan.model}。最多发送 {callPlan.maxProviderCalls} 次，最多输出 {callPlan.maxOutputTokens} 个模型计量单位；费用由模型账户承担，此处不估价。</p>
         {acknowledgedPrior.current && !pendingAction && <p>上一次请求结果仍未确认，可能已产生费用；以下授权仅用于新请求。</p>}
@@ -423,7 +423,7 @@ export function ResumeProposalPanel({
       </div>}
 
       {proposal ? (
-        <div className="proposal-result">
+        <div className="proposal-result stack-md">
           {proposalApplied && <button className="button" type="button" onClick={onReviewDraft}>去核对并保存职业背景</button>}
           <details className="resume-draft-sources" open={proposalApplied ? undefined : true}>
             <summary>查看这份草稿与简历原文依据</summary>

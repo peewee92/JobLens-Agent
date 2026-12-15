@@ -5,6 +5,18 @@ import test from "node:test";
 
 const source = (relative: string) => fs.readFileSync(path.join(process.cwd(), relative), "utf8");
 
+test("personal job and resume actions keep space for adjacent panels and feedback", () => {
+  const css = source("app/design.css");
+  assert.match(source("app/jobs/page.tsx"), /jl-inline jl-job-add/);
+  assert.match(css, /\.jl-job-add[^{]*\{[^}]*margin-block:[^}]*--jl-space-6/);
+  assert.match(css, /details\[open\] > summary \{[^}]*margin-block-end:[^}]*--jl-space-4/);
+  const resume = source("components/resume-proposal-panel.tsx");
+  assert.match(resume, /proposal-panel stack-md/);
+  assert.match(resume, /proposal-file-form stack-sm/);
+  assert.match(resume, /<form className="stack-sm"[^>]*onSubmit=\{propose\}/);
+  assert.match(css, /\.stack-sm[^{}]*\{[^}]*display: grid/);
+});
+
 test("production navigation stays on product routes, not review surfaces", () => {
   const routes = fs.readdirSync(path.join(process.cwd(), "app"), {recursive: true}).map(String);
   assert.ok(!routes.some(name => /(?:^|\/)(states|design)(?:\/|$)|prototype/.test(name)));

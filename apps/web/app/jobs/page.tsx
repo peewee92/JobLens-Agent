@@ -58,7 +58,7 @@ export default async function JobsPage({searchParams}: {searchParams: Promise<Se
   return <>
     <PageHeading kicker="求职工作台" title="我的岗位" description="浏览收藏的岗位，核对招聘原文，再比较哪些值得准备。" />
 
-    {personal && <div className="jl-inline">
+    {personal && <div className="jl-inline jl-job-add">
       <Button asChild><Link href="/import?via=collector">导入 BOSS 插件 JSON</Link></Button>
       <Button asChild variant="secondary"><Link href="/import?via=paste">粘贴岗位描述</Link></Button>
     </div>}

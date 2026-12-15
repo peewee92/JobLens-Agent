@@ -33,7 +33,7 @@ export function WorkbenchView({data, personal = false}: {data: Workbench; person
     </div>
     <FirstUseSteps snapshot={view} personal={personal} />
     {personal && <p className="muted-copy">整理资料和查看历史无需密钥。首次使用 AI 时连接自己的模型，每次分析前都可以核对内容与请求次数。 <Link href="/connect">模型设置</Link></p>}
-    {hasProgress && <Panel aria-label="当前准备情况">
+    {hasProgress && <Panel className="stack-sm" aria-label="当前准备情况">
       <h2>当前准备情况</h2>
       <details><summary>资料确认与版本详情</summary><p>职业资料：{view.profileVersion ? `已确认 v${view.profileVersion}` : "尚未确认"} · 求职意向：{view.searchIntentVersion ? `已确认 v${view.searchIntentVersion}` : "尚未确认"}</p></details>
       <p>{view.evidenceCount} 项已确认经历证据 · {view.jobCount} 个已导入岗位{run ? ` · 最近分析范围 ${run.jobCount} 个岗位` : ""}</p>
@@ -41,7 +41,7 @@ export function WorkbenchView({data, personal = false}: {data: Workbench; person
       <div className="actions"><Link href="/profile">核对我的资料与意向</Link><Link href="/import">添加岗位</Link><Link href="/jobs">检查岗位描述、要求和输入问题</Link></div>
       <p className="muted-copy">导入数量不代表要求已提取或岗位仍在招聘；来源观察时间过旧需要核实，不会据此自动判定关闭。</p>
     </Panel>}
-    {run && <Panel aria-label="当前分析">
+    {run && <Panel className="stack-sm" aria-label="当前分析">
       <h2>当前分析</h2>
       <>
         <p>{run.partial && run.resultId ? "部分范围已保存" : runStatusLabels[run.status] ?? "状态待核实"} · 请求范围 {run.jobCount} 个岗位 · 已确认 {run.targetCount} 个目标</p>
