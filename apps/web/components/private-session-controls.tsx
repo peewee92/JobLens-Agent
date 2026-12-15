@@ -17,20 +17,29 @@ async function workspaceSession(method: "POST" | "DELETE", fields?: WorkspaceSig
 }
 
 export function PrivateSignInForm({codeEnabled, signup = false}: {codeEnabled: boolean; signup?: boolean}) {
-  const [mode, setMode] = useState<"code" | "password">(codeEnabled ? "code" : "password");
+  const [mode, setMode] = useState<"code" | "password" | "register" | "reset">(codeEnabled ? "code" : "password");
   const [emailSent, setEmailSent] = useState("");
   const [notice, setNotice] = useState("");
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
+  const [resendAt, setResendAt] = useState(0);
+  const [now, setNow] = useState(0);
   const running = useRef(false);
   const emailField = useRef<HTMLInputElement>(null);
   const codeField = useRef<HTMLInputElement>(null);
   const passwordField = useRef<HTMLInputElement>(null);
-  const codeStep = mode === "code" && Boolean(emailSent);
+  const codeStep = mode !== "password" && Boolean(emailSent);
   useEffect(() => {
     if (codeStep) codeField.current?.focus();
   }, [codeStep]);
-  function resetMode(nextMode: "code" | "password") {
+  useEffect(() => {
+    if (!resendAt) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [resendAt]);
+  const waitSeconds = Math.max(0, Math.ceil((resendAt - now) / 1000));
+  function noteSent() { const now = Date.now(); setNow(now); setResendAt(now + 60000); }
+  function resetMode(nextMode: "code" | "password" | "register" | "reset") {
     setMode(nextMode);
     setEmailSent("");
     setNotice("");
@@ -46,9 +55,46 @@ export function PrivateSignInForm({codeEnabled, signup = false}: {codeEnabled: b
     setMessage("");
     const email = String(values.get("email"));
     try {
+      if (mode === "reset" && !emailSent) {
+        setNotice(await workspaceSession("POST", {mode: "send-reset", email}));
+        setEmailSent(email);
+        noteSent();
+        running.current = false;
+        setPending(false);
+        return;
+      }
+      if (mode === "reset") {
+        const password = String(values.get("password"));
+        if (password !== String(values.get("confirmPassword"))) throw new Error("两次输入的密码不一致。");
+        const result = await workspaceSession("POST", {mode: "reset-password", email: emailSent, code: String(values.get("code")), password});
+        resetMode("password");
+        setNotice(result);
+        running.current = false;
+        setPending(false);
+        return;
+      }
+      if (mode === "register" && !emailSent) {
+        const password = String(values.get("password"));
+        if (password !== String(values.get("confirmPassword"))) throw new Error("两次输入的密码不一致。");
+        setNotice(await workspaceSession("POST", {mode: "sign-up", email, password}));
+        setEmailSent(email);
+        noteSent();
+        running.current = false;
+        setPending(false);
+        return;
+      }
       if (mode === "code" && !emailSent) {
         setNotice(await workspaceSession("POST", {mode: "send-code", email}));
         setEmailSent(email);
+        noteSent();
+        running.current = false;
+        setPending(false);
+        return;
+      }
+      if (mode === "register") {
+        const result = await workspaceSession("POST", {mode: "verify-email", email: emailSent, code: String(values.get("code"))});
+        resetMode("password");
+        setNotice(result);
         running.current = false;
         setPending(false);
         return;
@@ -64,17 +110,35 @@ export function PrivateSignInForm({codeEnabled, signup = false}: {codeEnabled: b
       (codeStep ? codeField.current : mode === "password" ? passwordField.current : emailField.current)?.focus();
     }
   }
-  const action = mode === "password" ? "登录" : codeStep ? (signup ? "登录 / 注册" : "登录") : "获取邮箱验证码";
+  async function resendVerification() {
+    if (running.current || !emailSent || waitSeconds > 0) return;
+    running.current = true;
+    setPending(true);
+    setMessage("");
+    try {
+      const sendMode = mode === "register" ? "send-verification" : mode === "reset" ? "send-reset" : "send-code";
+      setNotice(await workspaceSession("POST", {mode: sendMode, email: emailSent}));
+      noteSent();
+    }
+    catch (error) { setMessage(error instanceof Error ? error.message : "暂时无法发送验证码。"); }
+    finally { running.current = false; setPending(false); }
+  }
+  const action = mode === "password" ? "登录" : mode === "register" ? (codeStep ? "验证邮箱" : "注册") : mode === "reset" ? (codeStep ? "重置密码" : "获取重置验证码") : codeStep ? (signup ? "登录 / 注册" : "登录") : "获取邮箱验证码";
   return <form className="jl-private-sign-in-form" method="post" onSubmit={submit}>
     <Field id="workspace-email" label="邮箱"><input ref={emailField} id="workspace-email" name="email" type="email" autoComplete="username" maxLength={254} required readOnly={pending || codeStep} /></Field>
-    {mode === "password" && <Field id="workspace-password" label="密码"><input ref={passwordField} id="workspace-password" name="password" type="password" autoComplete="current-password" maxLength={128} required /></Field>}
+    {(mode === "password" || (mode === "register" && !codeStep) || (mode === "reset" && codeStep)) && <Field id="workspace-password" label={mode === "reset" ? "新密码" : "密码"}><input ref={passwordField} id="workspace-password" name="password" type="password" autoComplete={mode !== "password" ? "new-password" : "current-password"} minLength={mode !== "password" ? 8 : undefined} maxLength={128} required /></Field>}
+    {((mode === "register" && !codeStep) || (mode === "reset" && codeStep)) && <Field id="workspace-confirm-password" label="确认密码"><input id="workspace-confirm-password" name="confirmPassword" type="password" autoComplete="new-password" minLength={8} maxLength={128} required /></Field>}
     {codeStep && <Field id="workspace-code" label="邮件中的 6 位验证码"><input ref={codeField} id="workspace-code" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required /></Field>}
     {notice && <p className="jl-callout" role="status">{notice}</p>}
     {message && <p className="jl-callout" data-tone="danger" role="alert">{message}</p>}
     <div className="jl-inline jl-private-sign-in-actions">
       <Button type="submit" disabled={pending}>{pending ? "正在处理…" : action}</Button>
-      {codeStep && <Button type="button" variant="subtle" disabled={pending} onClick={() => resetMode("code")}>修改邮箱或重新获取验证码</Button>}
-      {codeEnabled && <Button type="button" variant="subtle" disabled={pending} onClick={() => resetMode(mode === "code" ? "password" : "code")}>
+      {codeStep && <Button type="button" variant="subtle" disabled={pending || waitSeconds > 0} onClick={() => void resendVerification()}>{waitSeconds > 0 ? `${waitSeconds} 秒后可重新发送` : "重新发送验证码"}</Button>}
+      {codeStep && <Button type="button" variant="subtle" disabled={pending} onClick={() => resetMode(mode === "register" ? "register" : mode === "reset" ? "reset" : "code")}>修改邮箱或重新开始</Button>}
+      {mode === "password" && <Button type="button" variant="subtle" disabled={pending} onClick={() => resetMode("reset")}>忘记密码？</Button>}
+      {mode === "reset" && <Button type="button" variant="subtle" disabled={pending} onClick={() => resetMode("password")}>返回登录</Button>}
+      {signup && mode !== "reset" && <Button type="button" variant="subtle" disabled={pending} onClick={() => resetMode(mode === "register" ? "password" : "register")}>{mode === "register" ? "返回登录" : "使用密码注册"}</Button>}
+      {codeEnabled && mode !== "register" && mode !== "reset" && <Button type="button" variant="subtle" disabled={pending} onClick={() => resetMode(mode === "code" ? "password" : "code")}>
         {mode === "code" ? "使用密码" : "使用邮箱验证码"}
       </Button>}
     </div>

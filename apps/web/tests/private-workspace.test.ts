@@ -58,7 +58,7 @@ test("tenant forwarding matches the FastAPI HMAC and binds method and query", ()
   assert.throws(() => make("GET", "/api/v1/jobs\ntest"));
 });
 
-test("the invited email-code path accepts fixed length text with leading zeros and does not parse registration", () => {
+test("the invited email-code path accepts fixed length text with leading zeros and validates registration", () => {
   const email = "pilot@example.com";
   const recipients = workspaceCodeRecipients(" , PILOT@example.com ,invalid,pilot@example.com, next@example.com");
   assert.deepEqual([...recipients], [email, "next@example.com"]);
@@ -66,7 +66,16 @@ test("the invited email-code path accepts fixed length text with leading zeros a
   assert.deepEqual(parseWorkspaceSignIn({mode: "send-code", email: "  PILOT@example.com", ownerId: "not-trusted"}), {mode: "send-code", email});
   assert.deepEqual(parseWorkspaceSignIn({mode: "verify-code", email, code: "009912"}), {mode: "verify-code", email, code: "009912"});
   assert.deepEqual(parseWorkspaceSignIn({email, password: "unchanged secret"}), {mode: "password", email, password: "unchanged secret"});
-  for (const input of [{mode: "sign-up", email}, {mode: "verify-code", email, code: 123456},
+  assert.deepEqual(parseWorkspaceSignIn({mode: "sign-up", email, password: "long-enough"}), {mode: "sign-up", email, password: "long-enough"});
+  assert.deepEqual(parseWorkspaceSignIn({mode: "verify-email", email, code: "001234"}), {mode: "verify-email", email, code: "001234"});
+  assert.deepEqual(parseWorkspaceSignIn({mode: "send-verification", email}), {mode: "send-verification", email});
+  assert.equal(parseWorkspaceSignIn({mode: "sign-up", email, password: "a".repeat(129)}), null);
+  assert.equal(parseWorkspaceSignIn({mode: "verify-email", email, code: "12345"}), null);
+  assert.deepEqual(parseWorkspaceSignIn({mode: "send-reset", email}), {mode: "send-reset", email});
+  assert.deepEqual(parseWorkspaceSignIn({mode: "reset-password", email, code: "001234", password: "long-enough"}), {mode: "reset-password", email, code: "001234", password: "long-enough"});
+  assert.equal(parseWorkspaceSignIn({mode: "reset-password", email, code: "001234", password: "short"}), null);
+  assert.equal(parseWorkspaceSignIn({mode: "reset-password", email, code: "12345", password: "long-enough"}), null);
+  for (const input of [{mode: "sign-up", email}, {mode: "sign-up", email, password: "short"}, {mode: "verify-code", email, code: 123456},
     {mode: "verify-code", email, code: "A23456"}, {mode: "send-code", email: "a@@example.com"}, null]) {
     assert.equal(parseWorkspaceSignIn(input), null);
   }

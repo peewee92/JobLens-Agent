@@ -8,7 +8,9 @@ import {hostingOrigin, isPrivateWorkspaceBuild, PRIVATE_WORKSPACE_PATH} from "@/
 
 type NeonCodeMethods = {
   emailOtp: {
-    sendVerificationOtp(input: {email: string; type: "sign-in"}): Promise<{error: unknown}>;
+    sendVerificationOtp(input: {email: string; type: "sign-in" | "email-verification" | "forget-password"}): Promise<{error: {status?: number} | null}>;
+    resetPassword(input: {email: string; otp: string; password: string}): Promise<{error: {status?: number} | null}>;
+    verifyEmail(input: {email: string; otp: string}): Promise<{error: {status?: number} | null}>;
   };
   signIn: {
     emailOtp(input: {email: string; otp: string}): Promise<{error: {status?: number} | null}>;
