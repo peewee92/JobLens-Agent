@@ -99,3 +99,11 @@ def test_registration_and_model_connection_are_scoped_to_verified_owner_and_logi
         assert set(created) == {"new", "other"}
         assert client.delete(path, headers=session("new", method="DELETE")).status_code == 200
         assert not client.get(path, headers=session("new")).json()["connected"]
+
+
+def test_workspace_provisioning_is_independent_from_signup():
+    from app.cloud.postgres import workspace_provisioning_enabled
+    assert not workspace_provisioning_enabled({})
+    assert workspace_provisioning_enabled({"JOBLENS_OPEN_REGISTRATION": "1"})
+    assert workspace_provisioning_enabled({"JOBLENS_OPEN_REGISTRATION": "0", "JOBLENS_WORKSPACE_PROVISIONING": "1"})
+    assert not workspace_provisioning_enabled({"JOBLENS_OPEN_REGISTRATION": "1", "JOBLENS_WORKSPACE_PROVISIONING": "0"})
