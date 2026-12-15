@@ -1,5 +1,6 @@
 import {PreferenceCheckList} from "@/components/preference-check-list";
 import Link from "next/link";
+import {personalProduct} from "@/lib/product";
 
 import {EvidenceActionProgress} from "@/components/evidence-action-progress";
 import {RecommendationFeedback} from "@/components/recommendation-feedback";
@@ -74,6 +75,7 @@ export default async function RecommendationsPage({
   searchParams: Promise<SearchParams>;
 }) {
   const params = await searchParams;
+  const personal = personalProduct();
   const focusJobId = typeof params.focusJob === "string" ? params.focusJob : null;
   const focusRequirementId = typeof params.focusRequirementId === "string"
     ? params.focusRequirementId.trim().slice(0, 120) || null
@@ -193,8 +195,7 @@ export default async function RecommendationsPage({
 
   let reviewableJobIds: string[] = [];
   try {
-    const readiness = await fetchMatchReviewReadiness();
-    reviewableJobIds = readiness.reviewableJobIds;
+    if (!personal) reviewableJobIds = (await fetchMatchReviewReadiness()).reviewableJobIds;
   } catch {
     // Existing ranking remains readable even when the refresh readiness check is unavailable.
   }
@@ -305,7 +306,7 @@ export default async function RecommendationsPage({
 
   let coverage = null;
   try {
-    coverage = await fetchRecommendationCoverage();
+    if (!personal) coverage = await fetchRecommendationCoverage();
   } catch {
     // Current recommendations remain usable when the read-only coverage planner is unavailable.
   }
@@ -453,7 +454,8 @@ export default async function RecommendationsPage({
         <p className="eyebrow">优先投递</p>
         <h1>哪些岗位最值得我先投？</h1>
         <p className="lede">
-          用已保存的匹配报告分档整理投递清单。先看优先投入的岗位，再考虑需要核实的挑战岗位。每批按依据排序，不把匹配分数当录用概率。
+          {personal ? "按已保存的匹配报告排序，不调用模型。优先查看有经历支撑的岗位，再核对还不确定的要求。排序不代表录用概率。"
+            : "用已保存的匹配报告分档整理投递清单。先看优先投入的岗位，再考虑需要核实的挑战岗位。每批按依据排序，不把匹配分数当录用概率。"}
         </p>
       </section>
 
@@ -740,7 +742,8 @@ export default async function RecommendationsPage({
       {availableReports.length === 0 ? (
         <section className="empty-state">
           <h2>还没有当前资料版本的完整匹配结果</h2>
-          <p>可以翻页查看其他批次，或重新计算当前输入已准备好的岗位。如果你刚更新过职业资料，旧报告不再用于当前推荐，但仍可从历史中查看。</p>
+          <p>{personal ? "请到「我的岗位」选择感兴趣的岗位，核对后再进行 AI 分析。资料更新前的报告仍保留在历史中，不再参与当前排序。"
+            : "可以翻页查看其他批次，或重新计算当前输入已准备好的岗位。如果你刚更新过职业资料，旧报告不再用于当前推荐，但仍可从历史中查看。"}</p>
           <div className="actions">
             <Link className="button-secondary" href="/jobs">查看岗位</Link>
             <Link className="button-ghost" href="/profile?next=/recommendations#profile-evidence">检查我的背景</Link>
@@ -748,7 +751,7 @@ export default async function RecommendationsPage({
         </section>
       ) : null}
 
-      <RecommendationRefresh
+      {!personal && <RecommendationRefresh
         jobIds={recomputeJobIds}
         focusJobId={focusJobId}
         focusJobTitle={focusJobTitle}
@@ -761,7 +764,7 @@ export default async function RecommendationsPage({
         returnLabel={returnPrepareJobId && returnPrepareJobId === focusJobId
           ? "回到申请准备查看更新后的清单"
           : undefined}
-      />
+      />}
 
       {availableReports.length > 0 && reportGroups.priority.length === 0 ? (
         <section className="notice">

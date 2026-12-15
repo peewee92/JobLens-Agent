@@ -45,6 +45,8 @@
 :is(.stack-sm, .stack-md, .stack-lg, .jl-ai-flow, .jl-private-sign-in) > :is(h1,h2,h3,p,ol,ul,.notice,.success-box,.inline-error) { margin-block: 0; }
 :is(.stack-sm, .stack-md, .stack-lg) > :is(button, a) { justify-self: start; }
 .jl-workbench > .muted-copy { margin: 0; }
+.notice + #recommendation-coverage, #recommendation-coverage .notice + .job-list { margin-block-start: var(--jl-space-6); }
+#recommendation-coverage .feedback-reason-option + .actions { margin-block-start: var(--jl-space-3); }
 .jl-inline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--jl-space-2) var(--jl-space-4); }
 .jl-text-link { color: var(--brand-dark); text-decoration: underline; text-underline-offset: 3px; }
 .jl-workbench-focus { background: var(--brand-soft); border-color: var(--line-strong); }

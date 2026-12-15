@@ -306,7 +306,7 @@ def test_recommendation_queue_lists_more_than_three_and_reaches_the_next_batch(t
                 page.route("**/*", lambda route: route.continue_()
                            if route.request.url.startswith(origin + "/") else route.abort())
                 page.goto(f"{origin}/jobs")
-                page.get_by_role("link", name="查看分档投递清单").click()
+                page.get_by_role("link", name="按已有匹配结果排序", exact=True).click()
                 expect(page.get_by_text("已有完整匹配 50 个 · 推荐候选 50 个", exact=True)).to_be_visible()
                 first_batch = page.get_by_role("region", name="优先投入", exact=True).get_by_role("article")
                 expect(first_batch).to_have_count(50)

@@ -17,6 +17,13 @@ test("personal job and resume actions keep space for adjacent panels and feedbac
   assert.match(css, /\.stack-sm[^{}]*\{[^}]*display: grid/);
 });
 
+test("personal ranking uses saved reports without offline execution controls", () => {
+  const ranking = source("app/recommendations/page.tsx");
+  assert.match(ranking, /!personal && <RecommendationRefresh/);
+  assert.match(ranking, /if \(!personal\) coverage = await fetchRecommendationCoverage/);
+  assert.match(ranking, /按已保存的匹配报告排序，不调用模型/);
+});
+
 test("production navigation stays on product routes, not review surfaces", () => {
   const routes = fs.readdirSync(path.join(process.cwd(), "app"), {recursive: true}).map(String);
   assert.ok(!routes.some(name => /(?:^|\/)(states|design)(?:\/|$)|prototype/.test(name)));
