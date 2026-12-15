@@ -69,6 +69,7 @@ def test_metadata_contains_job_data_foundation_tables() -> None:
         "job_requirement_extractions",
         "job_requirements",
         "job_requirement_confirmations",
+        "preparation_calls",
         "requirement_calls",
         "semantic_calls",
         "requirement_eval_runs",

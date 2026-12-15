@@ -73,7 +73,7 @@ EXPECTED_TABLES = (
     | TRACE_TABLES
     | PROFILE_EVAL_TABLES
     | JOB_REQUIREMENT_TABLES
-    | {"job_requirement_confirmations", "requirement_calls", "semantic_calls"}
+    | {"job_requirement_confirmations", "requirement_calls", "semantic_calls", "preparation_calls"}
     | REQUIREMENT_EVAL_TABLES
     | REQUIREMENT_REVIEW_TABLES
     | REQUIREMENT_ACCEPTANCE_TABLES
@@ -442,7 +442,7 @@ def test_first_business_migration_up_and_down(tmp_path: Path) -> None:
     inspector = inspect(engine)
     assert set(inspector.get_table_names()) == (
         EXPECTED_TABLES
-        - {"job_requirement_confirmations", "requirement_calls", "semantic_calls"}
+        - {"job_requirement_confirmations", "requirement_calls", "semantic_calls", "preparation_calls"}
         - CAREER_AGENT_RUNTIME_TABLES
         - APPLICATION_WORKSPACE_TABLES
         - RESUME_VARIANT_TABLES
@@ -464,7 +464,7 @@ def test_first_business_migration_up_and_down(tmp_path: Path) -> None:
     inspector = inspect(engine)
     assert set(inspector.get_table_names()) == (
         EXPECTED_TABLES
-        - {"job_requirement_confirmations", "requirement_calls", "semantic_calls"}
+        - {"job_requirement_confirmations", "requirement_calls", "semantic_calls", "preparation_calls"}
         - CAREER_AGENT_RUNTIME_TABLES
         - APPLICATION_WORKSPACE_TABLES
         - USER_FEEDBACK_TABLES
@@ -489,7 +489,7 @@ def test_first_business_migration_up_and_down(tmp_path: Path) -> None:
     assert "description_snapshot" not in downgraded_columns
     assert set(inspect(engine).get_table_names()) == (
         EXPECTED_TABLES
-        - {"job_requirement_confirmations", "requirement_calls", "semantic_calls"}
+        - {"job_requirement_confirmations", "requirement_calls", "semantic_calls", "preparation_calls"}
         - CAREER_AGENT_RUNTIME_TABLES
         - APPLICATION_WORKSPACE_TABLES
         - USER_FEEDBACK_TABLES
@@ -514,7 +514,7 @@ def test_first_business_migration_up_and_down(tmp_path: Path) -> None:
     engine = create_engine(database_url)
     assert set(inspect(engine).get_table_names()) == (
         EXPECTED_TABLES
-        - {"job_requirement_confirmations", "requirement_calls", "semantic_calls"}
+        - {"job_requirement_confirmations", "requirement_calls", "semantic_calls", "preparation_calls"}
         - CAREER_AGENT_RUNTIME_TABLES
         - APPLICATION_WORKSPACE_TABLES
         - USER_FEEDBACK_TABLES

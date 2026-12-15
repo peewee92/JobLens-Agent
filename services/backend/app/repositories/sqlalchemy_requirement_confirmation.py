@@ -2,7 +2,7 @@
 from contextlib import nullcontext
 from datetime import UTC
 from dataclasses import asdict
-from sqlalchemy import text
+from app.repositories.sqlalchemy_job_availability_guard import lock_job_write
 
 from app.application.job_requirements.confirmation import RequirementConfirmation, RequirementConfirmationConflict
 from app.application.job_requirements.release import GetJobRequirementReleaseReadinessUseCase
@@ -20,7 +20,7 @@ class SqlAlchemyRequirementConfirmationUnitOfWork:
     def __enter__(self):
         self._session = self._factory()
         try:
-            self._session.execute(text("BEGIN IMMEDIATE"))
+            lock_job_write(self._session)
         except Exception:
             self._session.close()
             raise
