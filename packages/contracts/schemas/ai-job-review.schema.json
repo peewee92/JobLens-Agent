@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "jobId": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "confirmed": {
+      "type": "boolean"
+    },
+    "review": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "extractionId": {
+              "type": "string"
+            },
+            "inputHash": {
+              "type": "string"
+            },
+            "factsDigest": {
+              "type": "string"
+            },
+            "requirements": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "extractionId",
+            "inputHash",
+            "factsDigest",
+            "requirements"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "match": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "reportId": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "recommendation": {
+              "type": "string"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "requirementId": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "verdict": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "importance": {
+                    "enum": [
+                      "must_have",
+                      "preferred",
+                      "bonus"
+                    ]
+                  },
+                  "ruleStatus": {
+                    "enum": [
+                      "matched",
+                      "conditional",
+                      "missing"
+                    ]
+                  },
+                  "evidenceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "requirementId",
+                  "text",
+                  "verdict",
+                  "reason",
+                  "evidence",
+                  "importance",
+                  "ruleStatus",
+                  "evidenceIds"
+                ]
+              }
+            },
+            "preferences": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "reason"
+                ],
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "matched",
+                      "conditional",
+                      "missing"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "reportId",
+            "model",
+            "recommendation",
+            "items",
+            "preferences"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "materials": {
+      "type": "array",
+      "items": {
+        "$ref": "ai-preparation-call.schema.json"
+      }
+    },
+    "latestRequest": {
+      "anyOf": [
+        {
+          "$ref": "ai-preparation-call.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "preparationPlan": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "planDigest": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "maxProviderCalls": {
+              "const": 1
+            },
+            "maxOutputTokens": {
+              "type": "integer"
+            },
+            "requirements": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "planDigest",
+            "model",
+            "maxProviderCalls",
+            "maxOutputTokens",
+            "requirements",
+            "evidence"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "jobId",
+    "title",
+    "description",
+    "confirmed",
+    "review",
+    "match",
+    "materials",
+    "latestRequest",
+    "preparationPlan"
+  ]
+}

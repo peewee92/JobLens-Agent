@@ -1,0 +1,1 @@
+{"actionId":"a1","jobId":"j1","reportId":"r1","status":"running","attempts":1,"responseStatus":null,"inputTokens":null,"outputTokens":null,"errorCode":null,"model":"example","maxOutputTokens":4096,"timeoutSeconds":60,"result":null,"createdAt":"2026-12-14T12:00:00Z"}

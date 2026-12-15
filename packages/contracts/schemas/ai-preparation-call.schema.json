@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AiPreparationCall",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["actionId","jobId","status","attempts","responseStatus","inputTokens","outputTokens","errorCode","model","maxOutputTokens","timeoutSeconds","result","reportId","createdAt"],
+  "properties": {
+    "actionId":{"type":"string"}, "jobId":{"type":"string"}, "reportId":{"type":"string"},
+    "status":{"enum":["running","completed","failed","uncertain"]}, "attempts":{"enum":[0,1]},
+    "responseStatus":{"type":["integer","null"]}, "inputTokens":{"type":["integer","null"]}, "outputTokens":{"type":["integer","null"]},
+    "model":{"type":"string"}, "maxOutputTokens":{"type":"integer"}, "timeoutSeconds":{"type":"number"},
+    "errorCode":{"type":["string","null"]}, "createdAt":{"type":"string"},
+    "result":{"anyOf":[{"$ref":"ai-preparation.schema.json"},{"type":"null"}]}
+  }
+}

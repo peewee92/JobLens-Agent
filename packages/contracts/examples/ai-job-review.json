@@ -1,0 +1,39 @@
+{
+  "jobId": "j1",
+  "title": "工程师",
+  "description": "维护服务",
+  "confirmed": true,
+  "review": {
+    "extractionId": "ex1",
+    "inputHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "factsDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "requirements": [
+      "维护服务"
+    ]
+  },
+  "match": {
+    "reportId": "report1",
+    "model": "example",
+    "recommendation": "good",
+    "preferences": [],
+    "items": [
+      {
+        "requirementId": "r1",
+        "text": "维护服务",
+        "importance": "must_have",
+        "verdict": "matched",
+        "ruleStatus": "matched",
+        "reason": "有直接维护记录",
+        "evidenceIds": [
+          "e1"
+        ],
+        "evidence": [
+          "参与 Python 服务日常维护"
+        ]
+      }
+    ]
+  },
+  "materials": [],
+  "latestRequest": null,
+  "preparationPlan": null
+}
