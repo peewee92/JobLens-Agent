@@ -477,14 +477,20 @@ export default async function RecommendationsPage({
 
       {focusJobId && focusJobTitle ? (
         <section className="notice focus-return-banner">
-          <strong>你刚为「{focusJobTitle}」补充了证据</strong>
-          <p>
-            下面已把这个岗位排到重新计算的最前面。重算后，这里会显示它现在是否值得优先投——而不是只停留在之前的硬缺口。
-          </p>
+          <strong>{personal ? `「${focusJobTitle}」的匹配情况` : `你刚为「${focusJobTitle}」补充了证据`}</strong>
+          {personal ? (
+            <p>
+              {focusJobReport ? "排序已采用当前资料对应的报告。" : "更新资料不会自动调用模型。请回到岗位页核对并确认分析，生成新报告后再查看排序。"}
+              {" "}<Link href={`/jobs/${focusJobId}`}>查看岗位 →</Link>
+            </p>
+          ) : (
+            <p>下面已把这个岗位排到重新计算的最前面。重算后，这里会显示它现在是否值得优先投——而不是只停留在之前的硬缺口。</p>
+          )}
           {focusJobReport ? (
             <p className="muted">
               {focusJobNowBlocked
-                ? "重算后仍有明确硬条件或偏好冲突，请检查下面逐项依据；不一定能通过补技能证据解决。"
+                ? (personal ? "当前仍有明确的硬性条件或偏好冲突，请查看下方的逐项依据。"
+                  : "重算后仍有明确硬条件或偏好冲突，请检查下面逐项依据；不一定能通过补技能证据解决。")
                 : `当前分组为「${recommendationGroups[recommendationGroupByType[focusJobReport.report.recommendation]].label}」，不因补充证据就自动提高优先级。`}
             </p>
           ) : null}
@@ -1150,7 +1156,7 @@ export default async function RecommendationsPage({
       <section className="notice product-trust-note">
         <strong>排序依据是什么？</strong>
         <p>
-          先看硬条件是否通过，再看已有经历对岗位要求的证据支撑，最后只在同一推荐等级里参考你的求职偏好；同为 blocked 时，再用明确硬缺口数量帮助安排核实顺序。没有完整 MatchReport 的岗位不会被偷偷猜一个名次。
+          先看是否符合硬性条件，再看哪些岗位要求有经历支撑。同一推荐等级内会参考你的求职偏好。对于暂不建议的岗位，还会考虑已确认的硬性条件冲突数量。没有完整匹配报告的岗位不参与排序。
         </p>
       </section>
     </>
