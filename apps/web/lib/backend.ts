@@ -67,7 +67,7 @@ export class BackendApiError extends Error {
 export function backendBaseUrl(): string {
   if (isPrivateWorkspaceBuild()) {
     const origin = hostingOrigin(process.env.JOBLENS_CLOUD_BACKEND_URL);
-    if (!origin) throw new BackendApiError(503, "workspace_unavailable", "个人工作台暂时不可用，请稍后再打开。");
+    if (!origin) throw new BackendApiError(503, "workspace_unavailable", "JobLens 暂时不可用，请稍后再打开。");
     return origin;
   }
   return (process.env.JOBLENS_BACKEND_URL ?? "http://127.0.0.1:8000").replace(
@@ -110,7 +110,7 @@ export async function backendResponse(
     const modelRequest = path.startsWith("/api/v1/ai/") || /^\/api\/v1\/jobs\/[^/]+\/(semantic|requirement)-call/.test(path);
     if (privateBuild) {
       const owner = await readWorkspaceOwner();
-      if (!owner) throw new BackendApiError(401, "workspace_sign_in_required", "登录已结束，请重新登录个人工作台。");
+      if (!owner) throw new BackendApiError(401, "workspace_sign_in_required", "登录已结束，请重新登录 JobLens。");
       const url = new URL(path, base);
       if (url.origin !== base || url.hash) throw new Error("Invalid workspace path");
       const secret = process.env.JOBLENS_CLOUD_PROXY_SECRET ?? "";
@@ -140,7 +140,7 @@ export async function backendResponse(
     throw new BackendApiError(
       503,
       "backend_unavailable",
-      isPrivateWorkspaceBuild() ? "个人工作台暂时无法连接。请稍后重新查看处理结果，不会自动重复提交。" :
+      isPrivateWorkspaceBuild() ? "暂时无法连接 JobLens。请稍后重新查看处理结果，不会自动重复提交。" :
         publicDemoEnabled() ? "演示服务可能正在唤醒，请稍后重新检查；不会自动重跑分析。" : "JobLens Backend 暂时不可用，请确认 FastAPI 已启动。",
     );
   }

@@ -16,7 +16,7 @@ function reply(status: number, message?: string) {
 function checkRequest(request: Request) {
   if (!isPrivateWorkspaceBuild()) return reply(404);
   const origin = hostingOrigin(process.env.JOBLENS_CLOUD_FRONTEND_ORIGIN);
-  return !origin || origin !== request.headers.get("origin") ? reply(403, "请从个人工作台打开登录页面。") : null;
+  return !origin || origin !== request.headers.get("origin") ? reply(403, "请从 JobLens 打开登录页面。") : null;
 }
 
 // A read-only, authenticated probe; never repeats login or a model request.
@@ -25,12 +25,12 @@ export async function GET() {
   try {
     const response = await backendResponse("/api/v1/readiness", {signal: AbortSignal.timeout(10000)});
     if (response.status === 403) return reply(403, "无法打开账号资料，请联系维护者。");
-    if (response.status !== 200) return reply(503, "工作台暂时不可用。");
+    if (response.status !== 200) return reply(503, "JobLens 暂时不可用。");
     const body: unknown = await response.json();
-    return isSystemReadiness(body) && body.ready ? reply(204) : reply(503, "工作台暂时不可用。");
+    return isSystemReadiness(body) && body.ready ? reply(204) : reply(503, "JobLens 暂时不可用。");
   } catch (error) {
     return error instanceof BackendApiError && error.status === 401
-      ? reply(401, "登录已结束，请重新登录。") : reply(503, "工作台暂时不可用。");
+      ? reply(401, "登录已结束，请重新登录。") : reply(503, "JobLens 暂时不可用。");
   }
 }
 
