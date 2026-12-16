@@ -170,7 +170,7 @@ export async function backendJson<T>(
 }
 
 export async function fetchSystemReadiness(): Promise<SystemReadiness> {
-  const response = await backendResponse("/api/v1/readiness", {signal: AbortSignal.timeout(5000)});
+  const response = await backendResponse("/api/v1/readiness", {signal: AbortSignal.timeout(isPrivateWorkspaceBuild() ? 10000 : 5000)});
   if (response.status !== 200 && response.status !== 503) throw await publicError(response);
   let body: unknown;
   try { body = await response.json(); } catch { body = null; }

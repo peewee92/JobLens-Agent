@@ -31,7 +31,7 @@ export default async function RootLayout({children}: {children: ReactNode}) {
   const isSignIn = isPrivate && (await headers()).get(PRIVATE_SIGN_IN_HEADER) === "1";
   let privateStatus = 204;
   if (isPrivate && !isSignIn) {
-    try { privateStatus = (await backendResponse("/api/v1/workspace-access", {signal: AbortSignal.timeout(2000)})).status; }
+    try { privateStatus = (await backendResponse("/api/v1/workspace-access", {signal: AbortSignal.timeout(10000)})).status; }
     catch (error) { privateStatus = error instanceof BackendApiError ? error.status : 503; }
   }
   const privateUnavailable = isPrivate && privateStatus !== 204;
