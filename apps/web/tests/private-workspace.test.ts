@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {cloudIdentityHeaders} from "../lib/cloud-api-identity";
+import {authenticatedCloudOwner, cloudIdentityHeaders} from "../lib/cloud-api-identity";
 import {privateRouteKind} from "../lib/private-routing";
 import {parseWorkspaceSignIn, workspaceCodeRecipients} from "../lib/private-sign-in";
 import {hostingOrigin, privateWorkspaceRewrites, publicEntryHref, workspacePath} from "../lib/workspace-path";
+
+test("a current managed session authorizes its stable account independently of email verification", () => {
+  const user = {id: "account-1", email: "person@example.test", emailVerified: false};
+  assert.equal(authenticatedCloudOwner({session: {id: "session"}, user}), "account-1");
+  const verifiedUser = {...user, emailVerified: true};
+  assert.equal(authenticatedCloudOwner({session: {id: "session"}, user: verifiedUser}), "account-1");
+  assert.equal(authenticatedCloudOwner({session: null, user}), null);
+  assert.equal(authenticatedCloudOwner({session: {}, user: {...user, id: "../other"}}), null);
+  assert.equal(authenticatedCloudOwner({session: {}, user: {...user, email: "invalid"}}), null);
+  assert.equal(authenticatedCloudOwner(null), null);
+});
 
 test("the independent build preserves route, query and anchor without absorbing public or external links", () => {
   const previous = process.env.NEXT_PUBLIC_JOBLENS_PRIVATE_BUILD;

@@ -71,7 +71,7 @@ export default async function RootLayout({children}: {children: ReactNode}) {
           </aside>}
           {privateUnavailable ? <section className="jl-panel stack-md" aria-label="个人工作台暂不可用">
             <h1>{privateStatus === 401 ? "请重新登录" : privateStatus === 403 ? "无法打开账号资料" : "暂时无法连接个人工作台"}</h1>
-            <p>{privateStatus === 403 ? "请确认已完成邮箱验证，或重新登录。" : "你的已保存记录不会因本次访问失败而被清除。"}</p>
+            <p>{privateStatus === 403 ? "请重新登录；如果仍无法打开，请联系维护者。" : "你的已保存记录不会因本次访问失败而被清除。"}</p>
             <div className="jl-inline"><a href={workspacePath("/sign-in")} className="button">前往登录</a></div>
           </section> : children}
         </main>

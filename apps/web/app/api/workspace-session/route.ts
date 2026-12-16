@@ -27,7 +27,8 @@ export async function POST(request: Request) {
     if (!input) return reply(422, "请检查邮箱和登录信息。");
     const result = await executeWorkspaceSignIn(input, process.env.JOBLENS_OPEN_REGISTRATION === "1", workspaceCodeRecipients(process.env.JOBLENS_CLOUD_CODE_EMAILS), {
       sendCode: (email, type) => workspaceCodeAuth().emailOtp.sendVerificationOtp({email, type}),
-      signUp: (email, password) => workspaceAuth().signUp.email({email, password, name: email.split("@")[0] || "用户"}),
+      // Registration is followed by explicit password sign-in; never expose a provider's automatic signup session.
+      signUp: (email, password) => workspaceAuth(false).signUp.email({email, password, name: email.split("@")[0] || "用户"}),
       signIn: (email, password) => workspaceAuth().signIn.email({email, password, rememberMe: false}),
       verifyEmail: (email, otp) => workspaceCodeAuth().emailOtp.verifyEmail({email, otp}),
       signInCode: (email, otp) => workspaceCodeAuth().signIn.emailOtp({email, otp}),

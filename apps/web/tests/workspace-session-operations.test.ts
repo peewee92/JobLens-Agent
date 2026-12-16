@@ -38,7 +38,9 @@ test("invitation mode never sends to an unknown recipient or permits registratio
 test("provider failures do not turn into success or trigger retries", async () => {
   for (const [status, expected] of [[429, 429], [503, 503]] as const) {
     const {auth, calls} = fake({status});
-    assert.equal((await executeWorkspaceSignIn({mode: "send-code", email}, true, new Set(), auth)).status, expected);
+    const result = await executeWorkspaceSignIn({mode: "send-code", email}, true, new Set(), auth);
+    assert.equal(result.status, expected);
+    assert.match(result.message ?? "", /使用密码登录/);
     assert.equal(calls.length, 1);
   }
   const {auth} = fake({status: 400});
@@ -46,4 +48,18 @@ test("provider failures do not turn into success or trigger retries", async () =
   assert.equal((await executeWorkspaceSignIn({mode: "sign-up", email, password: "12345678"}, true, new Set(), auth)).status, 503);
   const duplicate = fake({status: 422, code: "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"});
   assert.equal((await executeWorkspaceSignIn({mode: "sign-up", email, password: "12345678"}, true, new Set(), duplicate.auth)).status, 202);
+});
+
+test("password registration never sends email and does not reveal whether an account exists", async () => {
+  const fresh = fake();
+  const existing = fake({status: 422, code: "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"});
+  const input = {mode: "sign-up", email, password: "12345678"} as const;
+  const result = await executeWorkspaceSignIn(input, true, new Set(), fresh.auth);
+  assert.deepEqual(result, await executeWorkspaceSignIn(input, true, new Set(), existing.auth));
+  assert.match(result.message ?? "", /密码登录/);
+  assert.doesNotMatch(result.message ?? "", /验证码/);
+  assert.deepEqual(fresh.calls.map(call => call[0]), ["register"]);
+  assert.deepEqual(existing.calls.map(call => call[0]), ["register"]);
+  const normalized = fake({status: 422, code: "validation_failed"});
+  assert.deepEqual(result, await executeWorkspaceSignIn(input, true, new Set(), normalized.auth));
 });
