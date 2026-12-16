@@ -17,7 +17,7 @@ async function workspaceSession(method: "POST" | "DELETE", fields?: WorkspaceSig
 }
 
 export function PrivateSignInForm({codeEnabled, signup = false}: {codeEnabled: boolean; signup?: boolean}) {
-  const [mode, setMode] = useState<"code" | "password" | "register" | "reset">(codeEnabled ? "code" : "password");
+  const [mode, setMode] = useState<"code" | "password" | "register" | "reset">("password");
   const [emailSent, setEmailSent] = useState("");
   const [notice, setNotice] = useState("");
   const [message, setMessage] = useState("");
