@@ -11,6 +11,7 @@ import {NavLink} from "@/components/nav-link";
 import {PrivateSignOutButton} from "@/components/private-session-controls";
 import {backendResponse, BackendApiError} from "@/lib/backend";
 import {PRIVATE_SIGN_IN_HEADER} from "@/lib/private-routing";
+import {WorkspaceWait} from "@/components/workspace-wait";
 import {releaseVersionLabel} from "@/lib/release-version";
 import {hostingOrigin, isPrivateWorkspaceBuild, workspacePath} from "@/lib/workspace-path";
 import "@/app/globals.css";
@@ -30,7 +31,7 @@ export default async function RootLayout({children}: {children: ReactNode}) {
   const isSignIn = isPrivate && (await headers()).get(PRIVATE_SIGN_IN_HEADER) === "1";
   let privateStatus = 204;
   if (isPrivate && !isSignIn) {
-    try { privateStatus = (await backendResponse("/api/v1/workspace-access")).status; }
+    try { privateStatus = (await backendResponse("/api/v1/workspace-access", {signal: AbortSignal.timeout(10000)})).status; }
     catch (error) { privateStatus = error instanceof BackendApiError ? error.status : 503; }
   }
   const privateUnavailable = isPrivate && privateStatus !== 204;
@@ -69,11 +70,7 @@ export default async function RootLayout({children}: {children: ReactNode}) {
           {(process.env.JOBLENS_DEMO === "1" || publicDemoEnabled()) && session?.mode !== "byok" && <aside className="jl-root-notice" role="note" aria-label="隔离合成演示">
             <strong>离线合成演示</strong>：这里的资料、公司和岗位均为合成样本，不是真实求职结论。已禁用在线模型；数据保存在独立演示库，不会修改你的真实记录。{isPublicDemo && <>临时进度可能随服务休眠或重启丢失。<Link href="/sample">样本体验说明</Link></>}
           </aside>}
-          {privateUnavailable ? <section className="jl-panel stack-md" aria-label="个人工作台暂不可用">
-            <h1>{privateStatus === 401 ? "请重新登录" : privateStatus === 403 ? "无法打开账号资料" : "暂时无法连接个人工作台"}</h1>
-            <p>{privateStatus === 403 ? "请重新登录；如果仍无法打开，请联系维护者。" : "你的已保存记录不会因本次访问失败而被清除。"}</p>
-            <div className="jl-inline"><a href={workspacePath("/sign-in")} className="button">前往登录</a></div>
-          </section> : children}
+          {privateUnavailable ? <WorkspaceWait /> : children}
         </main>
         <footer className="shell site-footer">
           <span>JobLens · 基于真实经历和真实岗位做判断</span>

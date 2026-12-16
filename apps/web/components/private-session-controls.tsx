@@ -5,6 +5,7 @@ import {Button} from "@/components/ui/button";
 import {Field} from "@/components/ui/primitives";
 import type {WorkspaceSignIn} from "@/lib/private-sign-in";
 import {workspaceFetch, workspacePath} from "@/lib/workspace-path";
+import {WorkspaceWait} from "@/components/workspace-wait";
 
 async function workspaceSession(method: "POST" | "DELETE", fields?: WorkspaceSignIn) {
   const response = await workspaceFetch("/api/workspace-session", {
@@ -22,6 +23,7 @@ export function PrivateSignInForm({codeEnabled, signup = false}: {codeEnabled: b
   const [notice, setNotice] = useState("");
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
   const [resendAt, setResendAt] = useState(0);
   const [now, setNow] = useState(0);
   const running = useRef(false);
@@ -95,7 +97,8 @@ export function PrivateSignInForm({codeEnabled, signup = false}: {codeEnabled: b
       await workspaceSession("POST", mode === "code"
         ? {mode: "verify-code", email: emailSent, code: String(values.get("code"))}
         : {mode: "password", email, password: String(values.get("password"))});
-      window.location.replace(workspacePath("/"));
+      if (passwordField.current) passwordField.current.value = "";
+      setSignedIn(true);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "暂时无法登录。");
       running.current = false;
@@ -117,6 +120,7 @@ export function PrivateSignInForm({codeEnabled, signup = false}: {codeEnabled: b
     finally { running.current = false; setPending(false); }
   }
   const action = mode === "password" ? "登录" : mode === "register" ? "注册" : mode === "reset" ? (codeStep ? "重置密码" : "获取重置验证码") : codeStep ? (signup ? "登录 / 注册" : "登录") : "获取邮箱验证码";
+  if (signedIn) return <WorkspaceWait signedIn />;
   return <form className="jl-private-sign-in-form" method="post" onSubmit={submit}>
     <Field id="workspace-email" label="邮箱"><input ref={emailField} id="workspace-email" name="email" type="email" autoComplete="username" maxLength={254} required readOnly={pending || codeStep} /></Field>
     {(mode === "password" || (mode === "register" && !codeStep) || (mode === "reset" && codeStep)) && <Field id="workspace-password" label={mode === "reset" ? "新密码" : "密码"}><input ref={passwordField} id="workspace-password" name="password" type="password" autoComplete={mode !== "password" ? "new-password" : "current-password"} minLength={mode !== "password" ? 8 : undefined} maxLength={128} required /></Field>}
