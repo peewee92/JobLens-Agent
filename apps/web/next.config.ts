@@ -11,7 +11,10 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   basePath: privateBuild ? PRIVATE_WORKSPACE_PATH : "",
   async rewrites() {
-    return privateUpstream ? {beforeFiles: privateWorkspaceRewrites(privateUpstream)} : [];
+    return privateUpstream ? {beforeFiles: [
+      {source: "/", destination: "/landing"},
+      ...privateWorkspaceRewrites(privateUpstream),
+    ]} : [];
   },
   distDir: cacheKey ? `.next-${cacheKey}` : ".next",
   typescript: {tsconfigPath: cacheKey ? `.tsconfig-${cacheKey}.json` : "tsconfig.json"},

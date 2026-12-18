@@ -31,6 +31,8 @@ export function proxy(request: NextRequest) {
   // The production gateway serves only the personal app. Demo deployments have no upstream.
   if (hostingOrigin(process.env.JOBLENS_PRIVATE_UPSTREAM_URL) && !path.startsWith("/_next/")) {
     if (path === PRIVATE_WORKSPACE_PATH || path.startsWith(PRIVATE_WORKSPACE_PATH + "/")) return NextResponse.next();
+    if (isRead && (path === "/robots.txt" || path === "/sitemap.xml")) return NextResponse.next();
+    if (isRead && path === "/landing") return NextResponse.redirect(new URL("/", request.url), 308);
     if (!isRead || path.startsWith("/api/")) return new NextResponse(null, {status: 404});
     const next = request.nextUrl.clone();
     next.pathname = PRIVATE_WORKSPACE_PATH + (path !== "/" && privateRouteKind(path) === "page" ? path : "");
@@ -64,5 +66,5 @@ export function proxy(request: NextRequest) {
   return NextResponse.next();
 }
 
-// The explicit root also matches the bare /private base path (with no trailing slash).
-export const config = {matcher: ["/", "/((?!_next/static|_next/image|favicon.ico).*)"]};
+// Keep public crawl files and the gateway homepage outside request-time proxy work.
+export const config = {matcher: ["/((?!_next/static|_next/image|favicon.ico|robots\\.txt|sitemap\\.xml|$).*)"]};

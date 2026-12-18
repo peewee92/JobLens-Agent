@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {resolve} from "node:path";
 import {authenticatedCloudOwner, cloudIdentityHeaders} from "../lib/cloud-api-identity";
 import {privateRouteKind} from "../lib/private-routing";
 import {parseWorkspaceSignIn, workspaceCodeRecipients} from "../lib/private-sign-in";
 import {hostingOrigin, privateWorkspaceRewrites, publicEntryHref, workspacePath} from "../lib/workspace-path";
+
+const root = resolve(import.meta.dirname, "..");
 
 test("a current managed session authorizes its stable account independently of email verification", () => {
   const user = {id: "account-1", email: "person@example.test", emailVerified: false};
@@ -90,4 +93,57 @@ test("the invited email-code path accepts fixed length text with leading zeros a
     {mode: "verify-code", email, code: "A23456"}, {mode: "send-code", email: "a@@example.com"}, null]) {
     assert.equal(parseWorkspaceSignIn(input), null);
   }
+});
+
+test("production gateway exposes only the landing and crawler files without bypassing the private boundary", async () => {
+  const {NextRequest} = await import("next/server");
+  const {proxy} = await import("../proxy");
+  const saved = {...process.env};
+  try {
+    delete process.env.NEXT_PUBLIC_JOBLENS_PRIVATE_BUILD;
+    process.env.JOBLENS_PRIVATE_UPSTREAM_URL = "https://private.example";
+    const request = (path: string, method = "GET") => proxy(new NextRequest(`https://joblens.example${path}`, {method}));
+    for (const path of ["/robots.txt", "/sitemap.xml", "/private", "/private/api/jobs"]) assert.equal(request(path).headers.get("x-middleware-next"), "1");
+    const {config} = await import("../proxy");
+    assert.ok(config.matcher.some((pattern: string) => pattern.includes("robots\\.txt") && pattern.includes("sitemap\\.xml") && pattern.includes("$")));
+    const {default: nextConfig} = await import("../next.config");
+    const rewrites = await nextConfig.rewrites?.();
+    assert.ok(rewrites && !Array.isArray(rewrites));
+    assert.deepEqual(rewrites.beforeFiles?.[0], {source: "/", destination: "/landing"});
+    assert.equal(request("/landing").status, 308);
+    assert.equal(request("/api/jobs").status, 404);
+    assert.equal(request("/", "POST").status, 404);
+    assert.equal(request("/jobs").headers.get("location"), "https://joblens.example/private/jobs");
+  } finally { process.env = saved; }
+});
+
+test("crawler files bypass the edge proxy and contain valid static SEO directives", async () => {
+  const {readFile} = await import("node:fs/promises");
+  const [robots, sitemap, proxySource] = await Promise.all([
+    readFile(resolve(root, "public/robots.txt"), "utf8"),
+    readFile(resolve(root, "public/sitemap.xml"), "utf8"),
+    readFile(resolve(root, "proxy.ts"), "utf8"),
+  ]);
+  assert.match(robots, /^User-agent: \*\nAllow: \/\nDisallow: \/api\//);
+  assert.match(robots, /Sitemap: https:\/\/joblens-agent\.vercel\.app\/sitemap\.xml\n$/);
+  assert.match(sitemap, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
+  assert.deepEqual([...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(match => match[1]), ["https://joblens-agent.vercel.app/"]);
+  assert.ok(proxySource.includes('robots\\\\.txt'));
+  assert.ok(proxySource.includes('sitemap\\\\.xml'));
+
+  const previous = process.env.VERCEL_ENV;
+  try {
+    process.env.VERCEL_ENV = "production";
+    const {GET} = await import("../app/landing/route");
+    const response = GET();
+    const html = await response.text();
+    assert.match(html, /<title>岗位匹配、简历优化与面试准备工具 \| JobLens<\/title>/);
+    assert.match(html, /rel="canonical" href="https:\/\/joblens-agent\.vercel\.app\/"/);
+    assert.equal((html.match(/<h1>/g) ?? []).length, 1);
+    assert.doesNotMatch(html, /name="robots" content="noindex/);
+    assert.match(html, /用真实经历对照岗位要求，发现差距，做好简历与面试准备。/);
+    assert.equal(response.headers.get("cache-control"), "public, max-age=0, s-maxage=86400, stale-while-revalidate=604800");
+    const jsonLd = JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)?.[1] ?? "null");
+    assert.deepEqual(jsonLd["@graph"].map((entry: {"@type": string}) => entry["@type"]), ["WebSite", "WebApplication"]);
+  } finally { if (previous === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = previous; }
 });
