@@ -62,10 +62,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="启动 JobLens 本地正式模式（不加载演示样本，不自动调用模型）。")
     parser.add_argument("--directory", type=Path, default=ROOT / "data/local/personal")
     parser.add_argument("--model-config", type=Path, help="可选：现有后端模型配置文件；省略则关闭模型，从手填开始。")
+    parser.add_argument("--local-requirement-gateway", action="store_true", help="用模型配置中指定的本机网关分析岗位要求。")
     parser.add_argument("--backend-port", type=int, default=8102)
     parser.add_argument("--web-port", type=int, default=3102)
     parser.add_argument("--production", action="store_true", help="先构建网页再启动稳定版本，不显示开发工具。")
     args = parser.parse_args(argv)
+    if args.local_requirement_gateway and not args.model_config:
+        parser.error("--local-requirement-gateway 需要 --model-config")
     processes, logs = [], []
     directory = None
     try:
@@ -77,6 +80,8 @@ def main(argv=None):
         directory = protected_directory(args.directory)
         print(f"准备本地正式数据库：{directory}", flush=True)
         env = environment(directory, config, args.backend_port, args.web_port)
+        if args.local_requirement_gateway:
+            env["JOBLENS_LOCAL_REQUIREMENT_GATEWAY"] = "1"
         python = str(BACKEND / ".venv/bin/python")
         with (directory / "setup.log").open("a") as log:
             subprocess.run([python, "-m", "alembic", "upgrade", "head"], cwd=BACKEND, env=env,
@@ -107,6 +112,8 @@ def main(argv=None):
                    "--backend-port", str(args.backend_port), "--web-port", str(args.web_port)]
         if config:
             restart += ["--model-config", str(config)]
+        if args.local_requirement_gateway:
+            restart += ["--local-requirement-gateway"]
         if args.production:
             restart += ["--production"]
         print(f"打开：http://127.0.0.1:{args.web_port}（本地正式模式）", flush=True)

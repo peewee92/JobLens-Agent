@@ -61,7 +61,7 @@ JobLens 是一个求职工作台。它把岗位要求和已确认的经历放在
 
 [tiny-llm-gateway](https://github.com/peewee92/tiny-llm-gateway) 是独立的 OpenAI 兼容网关，负责转发、限流和积分流水；JobLens 仍负责岗位授权与原文证据，不共享数据库。
 
-**[观看 1 分钟网关联调实操（MP4）](https://github.com/peewee92/tiny-llm-gateway/releases/download/demo-walkthrough-v1/tiny-llm-gateway-walkthrough.mp4)**：克隆并启动网关 → 在调试台发送请求 → 用 JobLens 本地后端解析一条脱敏岗位要求 → 核对原文证据和积分流水。全程使用模拟模型，没有展示密钥。
+**[观看完整网页联调（MP4）](https://github.com/peewee92/tiny-llm-gateway/releases/download/demo-walkthrough-v2/tiny-llm-gateway-browser-walkthrough.mp4)**：从网关调试台切到 JobLens 网页，导入脱敏岗位、授权解析一次、对照原文证据，再回到同一网关会话核对扣分。全程只用本机模拟模型，不展示密钥。
 
 想本地验证这两者如何配合，按[模拟联调指南](https://github.com/peewee92/tiny-llm-gateway/blob/main/docs/joblens-integration.md)运行：导入一条合成岗位 → 授权一次解析 → 核对返回证据和网关流水。无需改 JobLens 业务代码、填真实模型密钥或接入个人数据库。[网关在线模拟调试台](https://tiny-llm-gateway.onrender.com/)只展示网关行为，不能替代 JobLens 的结构化岗位解析。
 

@@ -134,10 +134,12 @@ function prior(p: Pending) {
 export function PersonalAnalysis({
   id,
   workspace = false,
+  localRequirementGateway = false,
   children,
 }: {
   id?: string;
   workspace?: boolean;
+  localRequirementGateway?: boolean;
   children?: ReactNode;
 }) {
   const [rows, setRows] = useState<Review[]>([]);
@@ -202,8 +204,8 @@ export function PersonalAnalysis({
     if (targets.length === 0 || targets.length > MAX_BATCH) return;
     setPlans([]);
     setChecked(false);
-    const status = await connection();
-    if (!status.connected) {
+    const configuredGateway = localRequirementGateway && stage === "requirement";
+    if (!configuredGateway && !(await connection()).connected) {
       resume.current = () => void run("正在检查分析范围…", () => preview(stage, targets));
       setConnect(true);
       return;
@@ -466,7 +468,9 @@ export function PersonalAnalysis({
           )}
           <label className="jl-ai-choice">
             <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
-            我确认以上范围并使用自己的模型账户付费
+            {localRequirementGateway && plans[0].stage === "requirement"
+              ? "我确认以上范围，并授权此网关请求一次"
+              : "我确认以上范围并使用自己的模型账户付费"}
           </label>
           <div className="jl-inline">
             <Button disabled={busy || !checked} onClick={() => void run("正在提交…", send)}>

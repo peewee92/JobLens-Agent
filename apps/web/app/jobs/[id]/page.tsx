@@ -246,7 +246,8 @@ export default async function JobDetailPage({
 
           {personal && <section id="job-requirements" className="detail-section">
             <h2 id="job-match">AI 岗位分析</h2>
-            <PersonalAnalysis key={job.id} id={job.id}/>
+            <PersonalAnalysis key={job.id} id={job.id}
+              localRequirementGateway={localProduct && process.env.JOBLENS_LOCAL_REQUIREMENT_GATEWAY === "1"}/>
           </section>}
           <section className="detail-section" id="job-description" tabIndex={-1}>
             <p className="eyebrow">第 1 步</p>

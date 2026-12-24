@@ -1,5 +1,6 @@
 """Account/local-browser scoped model connections. No imported demo sessions or durable keys."""
 import asyncio
+import os
 import re
 import secrets
 import time
@@ -16,6 +17,7 @@ from app.api.v1.profile_proposals import read_resume_file
 from app.byok import api
 from app.byok.calls import execution
 from app.byok.context import ModelSession, current_model
+from app.core.config import get_settings
 from app.demo.sessions import DemoError
 
 router = APIRouter(prefix="/api/v1/ai")
@@ -54,6 +56,14 @@ class ConnectionBoundary:
         self.app = app
         self.cloud = cloud
         self.entries: dict[tuple[str, str], _Entry] = {}
+
+    def uses_local_requirement_gateway(self):
+        if self.cloud or os.getenv("JOBLENS_LOCAL_PRODUCT") != "1" or os.getenv("JOBLENS_LOCAL_REQUIREMENT_GATEWAY") != "1":
+            return False
+        settings = get_settings()
+        return (settings.app_env == "local" and settings.requirement_extractor_provider == "openai"
+                and settings.requirement_extractor_api_style == "chat_completions"
+                and re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/v1/?", settings.openai_base_url) is not None)
 
     def expire(self, key, entry):
         if self.entries.get(key) is not entry:
@@ -94,6 +104,10 @@ class ConnectionBoundary:
                 self.expire(key, entry)
             if entry:
                 entry.last = now
+            if job and job.group(1) == "requirement" and not (entry and entry.state.connection) and self.uses_local_requirement_gateway():
+                # Operator-configured loopback only. The requirement endpoint still verifies the
+                # plan digest, explicit consent and one-call budget before dispatching.
+                return await self.app(scope, receive, send)
             state = entry.state if entry else ModelSession(mode="byok", seed="personal")
             mark = current_model.set(state)
             try:
