@@ -57,6 +57,12 @@ JobLens 是一个求职工作台。它把岗位要求和已确认的经历放在
 
 **费用：**解析 1 份简历、提取 5 个岗位、匹配 5 个岗位、准备其中 1 个岗位，各最多 1、5、5、1 次，共最多 12 次。实际费用由用户的模型账户承担。结果未知时先查询原请求，不自动重复调用；仍有效的结果优先复用。
 
+### 本地模型网关联调
+
+[tiny-llm-gateway](https://github.com/peewee92/tiny-llm-gateway) 是独立的 OpenAI 兼容网关，负责转发、限流和积分流水；JobLens 仍负责岗位授权与原文证据，不共享数据库。
+
+想本地验证这两者如何配合，按[模拟联调指南](https://github.com/peewee92/tiny-llm-gateway/blob/main/docs/joblens-integration.md)运行：导入一条合成岗位 → 授权一次解析 → 核对返回证据和网关流水。无需改 JobLens 业务代码、填真实模型密钥或接入个人数据库。[网关在线模拟调试台](https://tiny-llm-gateway.onrender.com/)只展示网关行为，不能替代 JobLens 的结构化岗位解析。
+
 ### 找 AI 产品、AI 应用和交付岗
 
 [Chrome 采集插件](apps/collector-extension/README.md)只负责找岗位和整理草稿，不负责推荐。找 AI 产品岗时，选择「AI 产品与 FDE／交付」预设，点「填入本组」，用「AI 产品经理」「智能体产品经理」「大模型产品经理」接住不同命名；也可单独检查前线部署工程师（FDE）与实施交付类岗位。要找研发岗位，另开一轮选「AI 应用与智能体」。已有自定义搜索词不会在升级时被覆盖。
