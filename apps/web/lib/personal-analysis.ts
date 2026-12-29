@@ -87,6 +87,20 @@ export function nextStage(row: Review): Stage | "confirm" | "done" {
   return row.materials.some((item) => item.reportId === reportId) ? "done" : "preparation";
 }
 
+export function localRequirementGatewayEnabled(
+  personal: boolean,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return personal && env.JOBLENS_LOCAL_PRODUCT === "1" && env.JOBLENS_LOCAL_REQUIREMENT_GATEWAY === "1";
+}
+
+export function shouldStopBatch(record: Pick<Receipt, "responseStatus" | "gatewayReason">): boolean {
+  return (
+    (record.responseStatus !== null && [401, 402, 403, 429, 503].includes(record.responseStatus)) ||
+    record.gatewayReason === "circuit_open"
+  );
+}
+
 function retryHint(seconds: number | null | undefined): string {
   if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 0 || seconds > 86400) return "";
   return `建议最早 ${seconds} 秒后再试，不会自动重发。`;
@@ -97,6 +111,8 @@ export function callFailure(item: Receipt): string {
     return "结果还未确认，可能已产生费用。请查询原请求，不要重复发送。";
   const reason = typeof item.gatewayReason === "string" ? item.gatewayReason : null;
   const zeroDispatchNote = item.gatewayAttempts === 0 ? "网关已确认未调用模型，未产生预扣。" : "";
+  const hasPositiveDispatch =
+    typeof item.gatewayAttempts === "number" && Number.isInteger(item.gatewayAttempts) && item.gatewayAttempts > 0;
   const waitNote = retryHint(item.retryAfterSeconds);
   const appendNotes = (base: string) => [base, zeroDispatchNote, waitNote].filter(Boolean).join("");
   if (item.responseStatus === 429) {
@@ -125,9 +141,30 @@ export function callFailure(item: Receipt): string {
     return appendNotes("余额不足或计费不可用，请检查模型账户。");
   }
   if (item.responseStatus === 503) {
-    if (reason === "circuit_open")
-      return appendNotes("指定模型暂不可用（熔断保护已开启），请稍后重新授权。");
-    return appendNotes("服务暂不可用，无法确认是否已派发，请先查询原回执，不要盲目重试。");
+    if (reason === "circuit_open") {
+      if (item.gatewayAttempts === 0)
+        return ["指定模型暂不可用（熔断保护已开启），请稍后重新授权。", "网关已确认未调用模型，未产生预扣。", waitNote]
+          .filter(Boolean)
+          .join("");
+      if (hasPositiveDispatch)
+        return ["指定模型暂不可用（熔断保护已开启），网关记录已有派发尝试，请核对原回执及流水，不要盲目重试。", waitNote]
+          .filter(Boolean)
+          .join("");
+      return ["指定模型暂不可用（熔断保护已开启），无法确认是否已派发，请先查询原回执，不要盲目重试。", waitNote]
+        .filter(Boolean)
+        .join("");
+    }
+    if (item.gatewayAttempts === 0)
+      return ["服务暂不可用，请稍后再试。", "网关已确认未调用模型。若曾进入预扣，退款结果请以流水为准。", waitNote]
+        .filter(Boolean)
+        .join("");
+    if (hasPositiveDispatch)
+      return ["服务暂不可用，网关记录已有派发尝试，请核对原回执及流水，不要盲目重试。", waitNote]
+        .filter(Boolean)
+        .join("");
+    return ["服务暂不可用，无法确认是否已派发，请先查询原回执，不要盲目重试。", waitNote]
+      .filter(Boolean)
+      .join("");
   }
   if (item.responseStatus === 401 || item.responseStatus === 403)
     return "密钥无效或无权使用此模型，请到账号设置重新配置。";

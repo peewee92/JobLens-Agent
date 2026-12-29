@@ -8,6 +8,7 @@ import {
   nextStage,
   priority,
   recommendation,
+  shouldStopBatch,
   unchangedSuggestion,
   type Material,
   type Plan,
@@ -322,10 +323,7 @@ export function PersonalAnalysis({
           window.location.assign(destination);
           return;
         }
-        if (
-          [401, 402, 403, 429].includes(record.responseStatus) ||
-          record.gatewayReason === "circuit_open"
-        ) break;
+        if (shouldStopBatch(record)) break;
       } catch {
         setUnknown((list) => [...list, pending]);
         break;
@@ -381,23 +379,26 @@ export function PersonalAnalysis({
           {errors.map((text, i) => (
             <p key={i}>{text}</p>
           ))}
-          <Link href="/connect" target="_blank">
-            检查模型设置
-          </Link>{" "}
-          · <Link href="/profile">核对我的背景</Link>
-          {id && (
-            <Button
-              disabled={busy}
-              variant="secondary"
-              onClick={() =>
-                void run("正在重新读取…", async () => {
-                  await read([id]);
-                })
-              }
-            >
-              重新读取
-            </Button>
-          )}
+          <div className="jl-inline" style={{gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8}}>
+            <Link href="/connect" target="_blank">
+              检查模型设置
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link href="/profile">核对我的背景</Link>
+            {id && (
+              <Button
+                disabled={busy}
+                variant="secondary"
+                onClick={() =>
+                  void run("正在重新读取…", async () => {
+                    await read([id]);
+                  })
+                }
+              >
+                重新读取
+              </Button>
+            )}
+          </div>
         </div>
       )}
       {unknown.map((u) => (

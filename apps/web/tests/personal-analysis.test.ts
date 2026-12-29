@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {callFailure, MAX_BATCH, nextStage, priority, recoverableDraft, unchangedSuggestion, type Review, type Material} from "../lib/personal-analysis";
+import {
+  callFailure,
+  localRequirementGatewayEnabled,
+  MAX_BATCH,
+  nextStage,
+  priority,
+  recoverableDraft,
+  shouldStopBatch,
+  unchangedSuggestion,
+  type Review,
+  type Material,
+} from "../lib/personal-analysis";
 import {cloudIdentityHeaders} from "../lib/cloud-api-identity";
 
 test("a repeated quote is not labeled as a rewrite", () => {
@@ -98,4 +109,53 @@ test("the API signature covers the model connection of this login", () => {
     signed("1".repeat(64))["X-Joblens-Workspace-Signature"],
     signed("2".repeat(64))["X-Joblens-Workspace-Signature"],
   );
+});
+
+test("F5F-02 local requirement gateway flag matches all four combinations", () => {
+  assert.equal(localRequirementGatewayEnabled(true, {JOBLENS_LOCAL_PRODUCT: "1", JOBLENS_LOCAL_REQUIREMENT_GATEWAY: "1"}), true);
+  assert.equal(localRequirementGatewayEnabled(true, {JOBLENS_LOCAL_PRODUCT: "1", JOBLENS_LOCAL_REQUIREMENT_GATEWAY: "0"}), false);
+  assert.equal(localRequirementGatewayEnabled(true, {JOBLENS_LOCAL_PRODUCT: "0", JOBLENS_LOCAL_REQUIREMENT_GATEWAY: "1"}), false);
+  assert.equal(localRequirementGatewayEnabled(true, {}), false);
+  assert.equal(localRequirementGatewayEnabled(false, {JOBLENS_LOCAL_PRODUCT: "1", JOBLENS_LOCAL_REQUIREMENT_GATEWAY: "1"}), false);
+});
+
+test("F5F-01 batch stop covers 401/402/403/429, circuit_open, and all 503 responses", () => {
+  for (const responseStatus of [401, 402, 403, 429, 503]) {
+    assert.equal(shouldStopBatch({responseStatus, gatewayReason: null}), true, `status ${responseStatus}`);
+  }
+  assert.equal(shouldStopBatch({responseStatus: 503, gatewayReason: "service_unavailable"}), true);
+  assert.equal(shouldStopBatch({responseStatus: 503, gatewayReason: "future_503_reason"}), true);
+  assert.equal(shouldStopBatch({responseStatus: 503, gatewayReason: "circuit_open"}), true);
+  assert.equal(shouldStopBatch({responseStatus: 502, gatewayReason: "circuit_open"}), true);
+  assert.equal(shouldStopBatch({responseStatus: 502, gatewayReason: null}), false);
+  assert.equal(shouldStopBatch({responseStatus: 400, gatewayReason: null}), false);
+  assert.equal(shouldStopBatch({responseStatus: null, gatewayReason: null}), false);
+});
+
+test("F5F-03 503 wording matrix avoids contradictions across attempts=0/1/null/missing", () => {
+  const base = {actionId: "gw-503", model: "joblens-local-mock", attempts: 1, status: "failed", responseStatus: 503};
+  for (const reason of ["service_unavailable", "circuit_open", "future_503_reason", null, undefined]) {
+    const r0 = callFailure({...base, gatewayReason: reason, gatewayAttempts: 0, retryAfterSeconds: 9});
+    assert.match(r0, /未调用模型/);
+    assert.doesNotMatch(r0, /无法确认是否已派发/);
+    assert.match(r0, /9 秒.*不会自动重发/);
+    if (reason === "circuit_open") {
+      assert.match(r0, /未产生预扣/);
+    } else {
+      assert.doesNotMatch(r0, /未产生预扣/);
+      assert.match(r0, /流水/);
+    }
+
+    const r1 = callFailure({...base, gatewayReason: reason, gatewayAttempts: 1, retryAfterSeconds: 5});
+    assert.match(r1, /已有派发尝试/);
+    assert.doesNotMatch(r1, /未调用模型|未产生预扣|退款已完成/);
+    assert.match(r1, /5 秒.*不会自动重发/);
+
+    for (const ga of [null, undefined]) {
+      const rx = callFailure({...base, gatewayReason: reason, gatewayAttempts: ga, retryAfterSeconds: 7});
+      assert.match(rx, /无法确认是否已派发/);
+      assert.doesNotMatch(rx, /未调用模型|未产生预扣/);
+      assert.match(rx, /7 秒.*不会自动重发/);
+    }
+  }
 });

@@ -1,6 +1,6 @@
 import {personalProduct} from "@/lib/product";
+import {localRequirementGatewayEnabled} from "@/lib/personal-analysis";
 import {PersonalAnalysis} from "@/components/personal-analysis";
-import {Fragment} from "react";
 import {publicSession} from "@/lib/model-session";
 import {publicDemoEnabled} from "@/lib/public-demo";
 import {demoEntryPreview, PublicDemoPreview} from "@/components/public-demo-preview";
@@ -51,7 +51,33 @@ export default async function JobsPage({searchParams}: {searchParams: Promise<Se
   }
 
   const personal = personalProduct();
-  const Analysis = personal ? PersonalAnalysis : Fragment;
+  const localRequirementGateway = localRequirementGatewayEnabled(personal);
+  const catalogSection = (
+      <section className="jl-panel jl-job-results" aria-label="岗位搜索结果">
+        <ul className="jl-job-table">
+          {page.items.map((job) => {
+            const labels = jobSourceLabels(job.source);
+            const rowId = jobCatalogRowId(job.id);
+            const href = withJobCatalogReturn(`/jobs/${encodeURIComponent(job.id)}`, jobsHref(filters, page.offset));
+            return <li key={job.id} className="jl-job-row">
+              <div className="jl-job-name">
+                {personal && <label className="jl-ai-choice"><input type="checkbox" name="analysisJob" value={job.id}
+                  aria-label={`选择 ${job.company} ${job.title}`} />选择分析</label>}
+                <h3><OpenCatalogJob id={rowId} rowId={rowId} href={href}>{job.title}</OpenCatalogJob></h3>
+                <p>{job.company}{job.area && ` · ${job.area}`}</p>
+              </div>
+              <div className="jl-job-meta">
+                <strong>{formatSalary(job.salaryMinK, job.salaryMaxK)}</strong>
+                <RemoteStatusPill status={job.remoteStatus} />
+              </div>
+              <p className="jl-job-source">{labels.source}<span>{labels.recordedAt}：{formatDateTime(job.collectedAt)}</span></p>
+              <JobOriginal jobId={job.id} title={job.title} company={job.company} href={href} rowId={rowId} />
+            </li>;
+          })}
+        </ul>
+        <Pagination offset={page.offset} limit={page.limit} count={page.items.length} total={page.total} href={offset => jobsHref(filters, offset)} />
+      </section>
+  );
   const activeFilters = activeJobFilterLabels(filters).length > 0 || filters.sort !== "latest";
   const compareHref = demoSession?.mode === "byok" ? "/my-analysis" : "/agent";
   const addJobHref = personal ? null : !demoSession ? "/import" : demoSession.mode === "byok" ? "/my-analysis" : null;
@@ -83,32 +109,13 @@ export default async function JobsPage({searchParams}: {searchParams: Promise<Se
       : <EmptyState title="还没添加岗位" description="粘贴一条招聘描述就能开始，现在不必先上传简历。"
         actions={addJobHref && <Button asChild><Link href={addJobHref}>添加第一个岗位</Link></Button>} />
     ) : (
-      <Analysis key={jobsHref(filters, page.offset)}>
-      <section className="jl-panel jl-job-results" aria-label="岗位搜索结果">
-        <ul className="jl-job-table">
-          {page.items.map((job) => {
-            const labels = jobSourceLabels(job.source);
-            const rowId = jobCatalogRowId(job.id);
-            const href = withJobCatalogReturn(`/jobs/${encodeURIComponent(job.id)}`, jobsHref(filters, page.offset));
-            return <li key={job.id} className="jl-job-row">
-              <div className="jl-job-name">
-                {personal && <label className="jl-ai-choice"><input type="checkbox" name="analysisJob" value={job.id}
-                  aria-label={`选择 ${job.company} ${job.title}`} />选择分析</label>}
-                <h3><OpenCatalogJob id={rowId} rowId={rowId} href={href}>{job.title}</OpenCatalogJob></h3>
-                <p>{job.company}{job.area && ` · ${job.area}`}</p>
-              </div>
-              <div className="jl-job-meta">
-                <strong>{formatSalary(job.salaryMinK, job.salaryMaxK)}</strong>
-                <RemoteStatusPill status={job.remoteStatus} />
-              </div>
-              <p className="jl-job-source">{labels.source}<span>{labels.recordedAt}：{formatDateTime(job.collectedAt)}</span></p>
-              <JobOriginal jobId={job.id} title={job.title} company={job.company} href={href} rowId={rowId} />
-            </li>;
-          })}
-        </ul>
-        <Pagination offset={page.offset} limit={page.limit} count={page.items.length} total={page.total} href={offset => jobsHref(filters, offset)} />
-      </section>
-      </Analysis>
+      personal ? (
+        <PersonalAnalysis key={jobsHref(filters, page.offset)} localRequirementGateway={localRequirementGateway}>
+          {catalogSection}
+        </PersonalAnalysis>
+      ) : (
+        catalogSection
+      )
     )}
   </>;
 }

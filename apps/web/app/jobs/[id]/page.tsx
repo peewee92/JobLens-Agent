@@ -1,5 +1,6 @@
 import {personalProduct} from "@/lib/product";
 import {PersonalAnalysis} from "@/components/personal-analysis";
+import {localRequirementGatewayEnabled} from "@/lib/personal-analysis";
 import {jobCatalogPath, jobCatalogRowId, withJobCatalogReturn} from "@/lib/job-catalog-return";
 import {gapScope, gapScopeHref, withGapReturn} from "@/lib/gap-scope";
 import {createHash} from "node:crypto";
@@ -247,7 +248,7 @@ export default async function JobDetailPage({
           {personal && <section id="job-requirements" className="detail-section">
             <h2 id="job-match">AI 岗位分析</h2>
             <PersonalAnalysis key={job.id} id={job.id}
-              localRequirementGateway={localProduct && process.env.JOBLENS_LOCAL_REQUIREMENT_GATEWAY === "1"}/>
+              localRequirementGateway={localRequirementGatewayEnabled(personal)}/>
           </section>}
           <section className="detail-section" id="job-description" tabIndex={-1}>
             <p className="eyebrow">第 1 步</p>
