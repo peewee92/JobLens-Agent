@@ -1,0 +1,17 @@
+{
+  "actionId": "gateway-unknown-reason-001",
+  "jobId": "job-example-001",
+  "status": "failed",
+  "attempts": 1,
+  "responseStatus": 429,
+  "inputTokens": null,
+  "outputTokens": null,
+  "extractionId": null,
+  "errorCode": "requirement_extractor_failed",
+  "model": "joblens-local-mock",
+  "maxOutputTokens": 4096,
+  "timeoutSeconds": 60,
+  "gatewayReason": "future_policy_limit",
+  "retryAfterSeconds": null,
+  "gatewayAttempts": 0
+}

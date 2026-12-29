@@ -1,0 +1,17 @@
+{
+  "actionId": "gateway-rejected-zero-dispatch-001",
+  "jobId": "job-example-001",
+  "status": "failed",
+  "attempts": 1,
+  "responseStatus": 429,
+  "inputTokens": null,
+  "outputTokens": null,
+  "extractionId": null,
+  "errorCode": "requirement_extractor_failed",
+  "model": "joblens-local-mock",
+  "maxOutputTokens": 4096,
+  "timeoutSeconds": 60,
+  "gatewayReason": "rpm",
+  "retryAfterSeconds": 42,
+  "gatewayAttempts": 0
+}

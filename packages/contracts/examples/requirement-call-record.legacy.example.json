@@ -1,0 +1,14 @@
+{
+  "actionId": "legacy-authorized-call-001",
+  "jobId": "job-example-001",
+  "status": "completed",
+  "attempts": 1,
+  "responseStatus": 200,
+  "inputTokens": 900,
+  "outputTokens": 101,
+  "extractionId": "ext-example-001",
+  "errorCode": null,
+  "model": "joblens-local-mock",
+  "maxOutputTokens": 4096,
+  "timeoutSeconds": 60
+}

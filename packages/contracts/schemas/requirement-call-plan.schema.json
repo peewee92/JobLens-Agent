@@ -91,6 +91,44 @@
         "timeoutSeconds": {
           "title": "Timeoutseconds",
           "type": "number"
+        },
+        "gatewayReason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gatewayreason"
+        },
+        "retryAfterSeconds": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retryafterseconds"
+        },
+        "gatewayAttempts": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gatewayattempts"
         }
       },
       "required": [

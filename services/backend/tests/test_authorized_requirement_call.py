@@ -263,3 +263,55 @@ def test_shared_call_contracts_match_python():
         schema = json.loads((root / f"{name}.schema.json").read_text())
         schema.pop("$schema")
         assert schema == model.model_json_schema(by_alias=True)
+
+
+def test_requirement_call_record_examples_and_compat():
+    from pathlib import Path
+    import jsonschema
+    from app.api.v1.schemas.requirement_calls import RequirementCallRecord
+    contracts = Path(__file__).resolve().parents[3] / "packages/contracts"
+    record_schema = json.loads((contracts / "schemas/requirement-call-record.schema.json").read_text())
+    plan_schema = json.loads((contracts / "schemas/requirement-call-plan.schema.json").read_text())
+    nested_record_schema = {
+        "$schema": plan_schema["$schema"],
+        **plan_schema["$defs"]["RequirementCallRecord"],
+    }
+    examples = contracts / "examples"
+    for schema in (record_schema, nested_record_schema):
+        for filename in (
+            "requirement-call-record.legacy.example.json",
+            "requirement-call-record.zero-dispatch.example.json",
+            "requirement-call-record.unknown-reason.example.json",
+        ):
+            sample = json.loads((examples / filename).read_text())
+            jsonschema.validate(instance=sample, schema=schema)
+            RequirementCallRecord.model_validate(sample)
+        legacy = json.loads((examples / "requirement-call-record.legacy.example.json").read_text())
+        for invalid in (
+            {**legacy, "retryAfterSeconds": -1},
+            {**legacy, "gatewayAttempts": -1},
+            {**legacy, "gatewayReason": 123},
+        ):
+            with pytest.raises(jsonschema.ValidationError):
+                jsonschema.validate(instance=invalid, schema=schema)
+        # Validate nested plan wrapper with latestRequest populated and null.
+    for latest in (
+        None,
+        json.loads((examples / "requirement-call-record.legacy.example.json").read_text()),
+        json.loads((examples / "requirement-call-record.zero-dispatch.example.json").read_text()),
+        json.loads((examples / "requirement-call-record.unknown-reason.example.json").read_text()),
+    ):
+        plan_doc = {
+            "jobId": "job-example-001",
+            "planDigest": "0" * 64,
+            "inputHash": "1" * 64,
+            "available": True,
+            "blockerCode": None,
+            "model": "joblens-local-mock",
+            "maxProviderCalls": 1,
+            "maxOutputTokens": 4096,
+            "timeoutSeconds": 60,
+            "descriptionCharacters": 40,
+            "latestRequest": latest,
+        }
+        jsonschema.validate(instance=plan_doc, schema=plan_schema)

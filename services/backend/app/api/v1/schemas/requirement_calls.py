@@ -26,6 +26,9 @@ class RequirementCallRecord(CamelCaseModel):
     model: str
     max_output_tokens: int
     timeout_seconds: float
+    gateway_reason: str | None = None
+    retry_after_seconds: int | None = Field(default=None, ge=0)
+    gateway_attempts: int | None = Field(default=None, ge=0)
 
 
 class RequirementCallPlan(CamelCaseModel):
