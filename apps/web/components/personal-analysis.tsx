@@ -322,7 +322,10 @@ export function PersonalAnalysis({
           window.location.assign(destination);
           return;
         }
-        if ([401, 402, 403, 429].includes(record.responseStatus)) break;
+        if (
+          [401, 402, 403, 429].includes(record.responseStatus) ||
+          record.gatewayReason === "circuit_open"
+        ) break;
       } catch {
         setUnknown((list) => [...list, pending]);
         break;
@@ -430,7 +433,12 @@ export function PersonalAnalysis({
           <h2>
             {names[plans[0].stage]} · {plans.length} 个岗位
           </h2>
-          <p>按下面的顺序逐个发送，每个岗位最多 1 次，共最多 {plans.length} 次。费用由你的模型账户承担。</p>
+          <p>
+            按下面的顺序逐个发送，每个岗位最多 1 次，共最多 {plans.length} 次。
+            {localRequirementGateway && plans[0].stage === "requirement"
+              ? "通过已配置的本地网关转发；不会自动重试或切备用。"
+              : "费用由你的模型账户承担。"}
+          </p>
           {plans.map(({row, plan, stage}) => (
             <details key={row.jobId}>
               <summary>

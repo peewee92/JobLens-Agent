@@ -315,3 +315,72 @@ def test_requirement_call_record_examples_and_compat():
             "latestRequest": latest,
         }
         jsonschema.validate(instance=plan_doc, schema=plan_schema)
+
+
+@pytest.mark.parametrize("status,code,reason,retry_after,attempts,expected_reason,expected_retry,expected_ga", [
+    (429, "rate_limited", "rpm", "42", "0", "rpm", 42, 0),
+    (429, "rate_limited", "global", "10", "0", "global", 10, 0),
+    (429, "rate_limited", "ip", "15", "0", "ip", 15, 0),
+    (429, "rate_limited", "daily_quota", "0", "0", "daily_quota", 0, 0),
+    (429, "rate_limited", "concurrency", "1", "0", "concurrency", 1, 0),
+    (429, "rate_limited", "queue_full", "1", "0", "queue_full", 1, 0),
+    (429, "rate_limited", "queue_timeout", "1", "0", "queue_timeout", 1, 0),
+    (429, "rate_limited", "future_reason", "bad", "0", "future_reason", None, 0),
+    (402, "insufficient_credits", None, None, "0", "insufficient_credits", None, 0),
+    (503, "service_unavailable", "circuit_open", "15", "0", "circuit_open", 15, 0),
+    (503, "service_unavailable", "secret_internal_detail", "-9", None, "service_unavailable", None, None),
+])
+def test_trusted_gateway_receipt_mapping_and_history_clears_retry_after(
+    authorized, status, code, reason, retry_after, attempts, expected_reason, expected_retry, expected_ga
+):
+    client, factory, job, service, calls = authorized
+    def gw_resp(request):
+        calls.append(request)
+        headers = {}
+        if retry_after is not None:
+            headers["Retry-After"] = retry_after
+        if attempts is not None:
+            headers["X-Gateway-Attempts"] = attempts
+        details = {"reason": reason} if reason is not None else {}
+        return httpx.Response(status, headers=headers, json={
+            "error": {"code": code, "message": "raw upstream text should never leak", "request_id": "gw-r1", "details": details}
+        })
+    service.extractor_factory = authorized_extractor_factory(
+        service.settings, service.journal, lambda: httpx.MockTransport(gw_resp), trusted_gateway=True
+    )
+    payload = command(client, job, "gw-case-check")
+    saved = client.post(f"/api/v1/jobs/{job}/requirement-calls", json=payload).json()
+    assert len(calls) == 1
+    assert saved["status"] == "failed"
+    assert saved["attempts"] == 1
+    assert saved["gatewayReason"] == expected_reason
+    assert saved["retryAfterSeconds"] == expected_retry
+    assert saved["gatewayAttempts"] == expected_ga
+    assert "raw upstream text" not in json.dumps(saved)
+    assert "secret_internal_detail" not in json.dumps(saved)
+    # Historical GET must NOT re-emit retryAfterSeconds while preserving gatewayReason & gatewayAttempts.
+    fetched = client.get(f"/api/v1/jobs/{job}/requirement-calls/{payload['actionId']}").json()
+    assert fetched["gatewayReason"] == expected_reason
+    assert fetched["gatewayAttempts"] == expected_ga
+    assert fetched["retryAfterSeconds"] is None
+
+
+def test_untrusted_origin_ignores_gateway_error_fields(authorized):
+    client, factory, job, service, calls = authorized
+    def spoofed(request):
+        calls.append(request)
+        return httpx.Response(
+            429,
+            headers={"Retry-After": "99", "X-Gateway-Attempts": "0"},
+            json={"error": {"code": "rate_limited", "message": "spoof", "details": {"reason": "circuit_open"}}},
+        )
+    service.extractor_factory = authorized_extractor_factory(
+        service.settings, service.journal, lambda: httpx.MockTransport(spoofed), trusted_gateway=False
+    )
+    payload = command(client, job, "untrusted-spoof")
+    saved = client.post(f"/api/v1/jobs/{job}/requirement-calls", json=payload).json()
+    assert saved["status"] == "failed"
+    assert saved["gatewayReason"] is None
+    assert saved["retryAfterSeconds"] is None
+    assert saved["gatewayAttempts"] is None
+    assert len(calls) == 1

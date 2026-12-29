@@ -29,6 +29,9 @@ export type Receipt = {
   outputTokens?: number;
   errorCode?: string;
   model: string;
+  gatewayReason?: string | null;
+  retryAfterSeconds?: number | null;
+  gatewayAttempts?: number | null;
 };
 export type Plan = {
   available?: boolean;
@@ -84,13 +87,50 @@ export function nextStage(row: Review): Stage | "confirm" | "done" {
   return row.materials.some((item) => item.reportId === reportId) ? "done" : "preparation";
 }
 
+function retryHint(seconds: number | null | undefined): string {
+  if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 0 || seconds > 86400) return "";
+  return `建议最早 ${seconds} 秒后再试，不会自动重发。`;
+}
+
 export function callFailure(item: Receipt): string {
   if (item.status === "running" || item.status === "uncertain")
     return "结果还未确认，可能已产生费用。请查询原请求，不要重复发送。";
+  const reason = typeof item.gatewayReason === "string" ? item.gatewayReason : null;
+  const zeroDispatchNote = item.gatewayAttempts === 0 ? "网关已确认未调用模型，未产生预扣。" : "";
+  const waitNote = retryHint(item.retryAfterSeconds);
+  const appendNotes = (base: string) => [base, zeroDispatchNote, waitNote].filter(Boolean).join("");
+  if (item.responseStatus === 429) {
+    switch (reason) {
+      case "global":
+        return appendNotes("网关全站请求过于频繁，请稍后再试。");
+      case "ip":
+        return appendNotes("当前来源请求过于频繁，请稍后再试。");
+      case "rpm":
+        return appendNotes("当前密钥请求过于频繁（分钟限流），请稍后再试。");
+      case "daily_quota":
+        return appendNotes("今日上游额度已用尽，将于下一个 UTC 日恢复，请勿短间隔重试。");
+      case "concurrency":
+        return appendNotes("网关当前繁忙（并发名额已满），请稍后再试。");
+      case "queue_full":
+        return appendNotes("网关等待队列已满，请稍后再试。");
+      case "queue_timeout":
+        return appendNotes("网关排队等待超时，请稍后再试。");
+      default:
+        return appendNotes("模型限流或额度不足，请核对模型账户。");
+    }
+  }
+  if (item.responseStatus === 402) {
+    if (reason === "insufficient_credits")
+      return appendNotes("网关积分不足（与模型供应商账户余额不同），请核对网关积分。");
+    return appendNotes("余额不足或计费不可用，请检查模型账户。");
+  }
+  if (item.responseStatus === 503) {
+    if (reason === "circuit_open")
+      return appendNotes("指定模型暂不可用（熔断保护已开启），请稍后重新授权。");
+    return appendNotes("服务暂不可用，无法确认是否已派发，请先查询原回执，不要盲目重试。");
+  }
   if (item.responseStatus === 401 || item.responseStatus === 403)
     return "密钥无效或无权使用此模型，请到账号设置重新配置。";
-  if (item.responseStatus === 402) return "余额不足或计费不可用，请检查模型账户。";
-  if (item.responseStatus === 429) return "模型限流或额度不足，请核对模型账户。";
   if (item.responseStatus === 400 || item.responseStatus === 404 || item.responseStatus === 422)
     return "模型或协议不兼容，请在账号设置核对服务地址、模型名称和请求协议。";
   if (item.errorCode === "facts_changed" || item.errorCode === "match_facts_changed")

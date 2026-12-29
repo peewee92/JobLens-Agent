@@ -10,15 +10,37 @@ from app.repositories.sqlalchemy_job_requirement_unit_of_work import SqlAlchemyJ
 from app.application.job_requirements.call_models import RequirementCallConflict, digest
 
 
+def encode_gateway_error(reason, attempts):
+    if not reason:
+        return None
+    if attempts is not None and type(attempts) is int and attempts >= 0:
+        return f"gw:{reason}:a{attempts}"[:80]
+    return f"gw:{reason}"[:80]
+
+
+def decode_gateway_error(error_code):
+    if not isinstance(error_code, str) or not error_code.startswith("gw:"):
+        return None, None
+    parts = error_code[3:].split(":a", 1)
+    reason = parts[0] or None
+    attempts = None
+    if len(parts) == 2 and parts[1].isdigit():
+        attempts = int(parts[1])
+    return reason, attempts
+
+
 def public_record(row, artifact_field="extraction_id", artifact_key="extractionId"):
     age = datetime.now(UTC) - row.created_at.replace(tzinfo=UTC)
     status = "uncertain" if row.status == "running" and age.total_seconds() > 120 else row.status
+    gateway_reason, gateway_attempts = decode_gateway_error(row.error_code)
     return dict(actionId=row.action_id, jobId=row.job_id, status=status,
         attempts=row.attempts, responseStatus=row.response_status,
         inputTokens=row.input_tokens, outputTokens=row.output_tokens,
         **{artifact_key: getattr(row, artifact_field)}, errorCode=row.error_code,
         model=row.snapshot["model"], maxOutputTokens=row.snapshot["maxOutputTokens"],
-        timeoutSeconds=row.snapshot["timeoutSeconds"])
+        timeoutSeconds=row.snapshot["timeoutSeconds"],
+        gatewayReason=gateway_reason, retryAfterSeconds=None,
+        gatewayAttempts=gateway_attempts)
 
 
 def assert_snapshot(session, job_id, snapshot):
@@ -86,7 +108,7 @@ class SqlAlchemyRequirementCalls:
             row.attempts = 1  # may have been sent; a crash never permits automatic replay
             session.commit()
 
-    def received(self, action_id, status, usage):
+    def received(self, action_id, status, usage, *, gateway_reason=None, gateway_attempts=None):
         def token(name, fallback):
             value = usage.get(name, usage.get(fallback))
             return value if type(value) is int and value >= 0 else None
@@ -97,6 +119,9 @@ class SqlAlchemyRequirementCalls:
                 row.response_status = status
                 row.input_tokens = token("input_tokens", "prompt_tokens")
                 row.output_tokens = token("output_tokens", "completion_tokens")
+                encoded = encode_gateway_error(gateway_reason, gateway_attempts)
+                if encoded:
+                    row.error_code = encoded
 
     def fail(self, action_id, code):
         with self.sessions.begin() as session:
@@ -104,7 +129,8 @@ class SqlAlchemyRequirementCalls:
             row = session.get(self.record_type, action_id)
             if row and row.status == "running":
                 row.status = "uncertain" if row.attempts and row.response_status is None else "failed"
-                row.error_code = code
+                if not (isinstance(row.error_code, str) and row.error_code.startswith("gw:")):
+                    row.error_code = code
 
 
 class _TrackedRequirements:

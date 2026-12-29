@@ -10,9 +10,10 @@ from app.llm.journaled_requirement_transport import JournaledTransport
 
 class _JournaledExtractor(AbstractJobRequirementExtractor):
     """Trace counts come from the durable dispatch boundary, not a client.post counter."""
-    def __init__(self, adapter, journal, job_id, action_id):
+    def __init__(self, adapter, journal, job_id, action_id, transport=None):
         self.adapter, self.journal = adapter, journal
         self.job_id, self.action_id = job_id, action_id
+        self.transport = transport
 
     @property
     def model_name(self):
@@ -21,6 +22,10 @@ class _JournaledExtractor(AbstractJobRequirementExtractor):
     @property
     def max_provider_calls_per_execution(self):
         return 1
+
+    @property
+    def last_retry_after_seconds(self):
+        return self.transport.last_retry_after if self.transport is not None else None
 
     def extract(self, description):
         try:
@@ -36,12 +41,12 @@ class _JournaledExtractor(AbstractJobRequirementExtractor):
         return replace(result, provider_calls=self.journal.get(self.job_id, self.action_id)["attempts"])
 
 
-def authorized_extractor_factory(settings, journal, transport_factory=None):
+def authorized_extractor_factory(settings, journal, transport_factory=None, *, trusted_gateway=False):
     make_transport = transport_factory or (lambda: httpx.HTTPTransport(retries=0))
 
     @contextmanager
     def create(action_id, snapshot):
-        transport = JournaledTransport(journal, action_id, make_transport())
+        transport = JournaledTransport(journal, action_id, make_transport(), trusted_gateway=trusted_gateway)
         with httpx.Client(transport=transport, timeout=snapshot["timeoutSeconds"], follow_redirects=False) as client:
             adapter = OpenAIJobRequirementExtractor(api_key=settings.openai_api_key,
                 model=snapshot["model"], base_url=settings.openai_base_url,
@@ -49,5 +54,5 @@ def authorized_extractor_factory(settings, journal, transport_factory=None):
                 enable_thinking=settings.requirement_extractor_enable_thinking,
                 max_completion_tokens=snapshot["maxOutputTokens"],
                 timeout_seconds=snapshot["timeoutSeconds"], retry_max_attempts=1, client=client)
-            yield _JournaledExtractor(adapter, journal, snapshot["jobId"], action_id)
+            yield _JournaledExtractor(adapter, journal, snapshot["jobId"], action_id, transport=transport)
     return create

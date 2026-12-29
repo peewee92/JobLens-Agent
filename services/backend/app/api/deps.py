@@ -1388,12 +1388,19 @@ def get_authorized_requirement_extraction():
     from app.repositories.sqlalchemy_requirement_call import SqlAlchemyRequirementCalls, AuthorizedRequirementUnitOfWork
     from app.byok.context import model_settings
     from app.byok.calls import transport_factory
+    from app.byok.product import ConnectionBoundary
     configured = model_settings(get_settings())
+    trusted_gateway = (
+        not configured.byok_connection_version
+        and ConnectionBoundary(None).uses_local_requirement_gateway()
+    )
     journal = SqlAlchemyRequirementCalls(session_factory())
     return AuthorizedRequirementExtraction(settings=configured,
         jobs=get_job_query_repository(), requirements=get_job_requirement_query_repository(),
         journal=journal, uow_factory=lambda action_id: AuthorizedRequirementUnitOfWork(session_factory(), action_id),
-        traces=get_trace_uow_factory(), extractor_factory=authorized_extractor_factory(configured, journal, **({"transport_factory": transport_factory()} if transport_factory() else {})))
+        traces=get_trace_uow_factory(), extractor_factory=authorized_extractor_factory(
+            configured, journal, trusted_gateway=trusted_gateway,
+            **({"transport_factory": transport_factory()} if transport_factory() else {})))
 
 
 def get_authorized_semantic_match(

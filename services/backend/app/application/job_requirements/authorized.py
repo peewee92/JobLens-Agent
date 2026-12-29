@@ -69,17 +69,23 @@ class AuthorizedRequirementExtraction:
             command=content, snapshot=snapshot, acknowledged=command.acknowledged_prior_request_id)
         if not claimed:
             return record
+        live_retry_after = None
         try:
             with self.extractor_factory(command.action_id, snapshot) as extractor:
-                use_case = ExtractJobRequirementsUseCase(jobs=self.jobs,
-                    workflow=ExtractJobRequirementsWorkflow(extractor, self.traces, personal_skill_proof=snapshot["extractionPolicy"][0] == PERSONAL_EXTRACTOR_VERSION),
-                    uow_factory=lambda: self.uow_factory(command.action_id),
-                    query_repository=self.requirements, provider="openai")
-                use_case.execute(job_id)
+                try:
+                    use_case = ExtractJobRequirementsUseCase(jobs=self.jobs,
+                        workflow=ExtractJobRequirementsWorkflow(extractor, self.traces, personal_skill_proof=snapshot["extractionPolicy"][0] == PERSONAL_EXTRACTOR_VERSION),
+                        uow_factory=lambda: self.uow_factory(command.action_id),
+                        query_repository=self.requirements, provider="openai")
+                    use_case.execute(job_id)
+                finally:
+                    live_retry_after = getattr(extractor, "last_retry_after_seconds", None)
         except Exception as exc:
             # Stable reason classes only; exception text may contain model output or credentials.
             received = self.journal.get(job_id, command.action_id)
-            if received and received["responseStatus"] == 402:
+            if received and received.get("gatewayReason"):
+                code = received["errorCode"]
+            elif received and received["responseStatus"] == 402:
                 code = "provider_payment_required"
             elif isinstance(exc, RequirementCallConflict):
                 code = "execution_or_facts_changed"
@@ -92,4 +98,7 @@ class AuthorizedRequirementExtraction:
             else:
                 code = "extraction_not_saved"
             self.journal.fail(command.action_id, code)
-        return self.journal.get(job_id, command.action_id)
+        final = self.journal.get(job_id, command.action_id)
+        if final and live_retry_after is not None and final.get("status") == "failed":
+            final["retryAfterSeconds"] = live_retry_after
+        return final
