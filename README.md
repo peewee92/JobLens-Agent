@@ -61,9 +61,12 @@ JobLens 是一个求职工作台。它把岗位要求和已确认的经历放在
 
 [tiny-llm-gateway](https://github.com/peewee92/tiny-llm-gateway) 是独立的 OpenAI 兼容网关，负责转发、限流和积分流水；JobLens 仍负责岗位授权与原文证据，不共享数据库。
 
-**[观看完整网页联调（MP4）](https://github.com/peewee92/tiny-llm-gateway/releases/download/demo-walkthrough-v2/tiny-llm-gateway-browser-walkthrough.mp4)**：从网关调试台切到 JobLens 网页，导入脱敏岗位、授权解析一次、对照原文证据，再回到同一网关会话核对扣分。全程只用本机模拟模型，不展示密钥。
+**[观看已发布的完整网页联调（`demo-walkthrough-v2`，MP4）](https://github.com/peewee92/tiny-llm-gateway/releases/download/demo-walkthrough-v2/tiny-llm-gateway-browser-walkthrough.mp4)**：从网关调试台切到 JobLens 网页，导入脱敏岗位、授权解析一次、对照原文证据，再回到同一网关会话核对扣分。全程只用本机模拟模型，不展示密钥。*注：该链接指向已发布的 `demo-walkthrough-v2` 录像；最新本地分支已补齐 `/jobs` 批量入口本地网关支持、普通 `503` 批量停止、可信 `X-Gateway-Attempts` 提示区分与告警按钮间距，待推送发布时再更新演示附件。*
 
-想本地验证这两者如何配合，按[模拟联调指南](https://github.com/peewee92/tiny-llm-gateway/blob/main/docs/joblens-integration.md)运行：导入一条合成岗位 → 授权一次解析 → 核对返回证据和网关流水。无需改 JobLens 业务代码、填真实模型密钥或接入个人数据库。[网关在线模拟调试台](https://tiny-llm-gateway.onrender.com/)只展示网关行为，不能替代 JobLens 的结构化岗位解析。
+- **与公网演示的区别**：[网关在线模拟调试台](https://tiny-llm-gateway.onrender.com/)只返回固定文本，不能代替 JobLens 的结构化岗位解析；本地联调通过回环地址和 `purpose=joblens` 专用单次会话（`max_attempts=1`、额度耗尽拒绝）完成。
+- **批量与详情一致**：同时开启 `JOBLENS_LOCAL_PRODUCT=1` 与 `--local-requirement-gateway` 时，`/jobs` 列表批量提取与 `/jobs/[id]` 详情提取均走服务端本地网关预览授权，不向前端暴露网关地址或密钥；其余分析阶段及关闭开关时保持原自备密钥流程。
+- **停止与错误提示**：批量执行遇 `401 / 402 / 403 / 429`、`circuit_open` 或普通 `503` 会立即中止后续岗位，绝不自动重试或切备用。仅在可信回执明确 `gatewayAttempts === 0` 时提示未调用模型（其中 `503 circuit_open` 保证未预扣，普通 `503` 提示退款以流水为准），缺失或不可信时提示先核对原回执。
+- **复现指南**：见[模拟联调指南](https://github.com/peewee92/tiny-llm-gateway/blob/main/docs/joblens-integration.md)（若本地分支尚未推送，请以本地克隆为准）。
 
 ### 找 AI 产品、AI 应用和交付岗
 
