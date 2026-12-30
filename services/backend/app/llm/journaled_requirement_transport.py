@@ -17,7 +17,7 @@ def parse_gateway_metadata(response, trusted_gateway):
         return None, None, None
     attempts_raw = response.headers.get("X-Gateway-Attempts")
     gateway_attempts = int(attempts_raw) if attempts_raw and _ATTEMPTS_RE.fullmatch(attempts_raw.strip()) else None
-    if response.status_code not in (402, 429, 503):
+    if response.status_code not in (402, 429, 502, 503):
         return None, None, gateway_attempts
     retry_raw = response.headers.get("Retry-After")
     retry_after = None
@@ -45,7 +45,9 @@ def parse_gateway_metadata(response, trusted_gateway):
                 reason = "circuit_open"
             elif code == "service_unavailable":
                 reason = "service_unavailable"
-    return reason, retry_after, gateway_attempts
+        elif response.status_code == 502 and code == "upstream_error" and raw_reason == "upstream_timeout":
+            reason = "upstream_timeout"
+    return reason, retry_after if response.status_code != 502 else None, gateway_attempts
 
 
 class JournaledTransport(httpx.BaseTransport):

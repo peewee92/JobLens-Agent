@@ -159,3 +159,25 @@ test("F5F-03 503 wording matrix avoids contradictions across attempts=0/1/null/m
     }
   }
 });
+
+test("direct HTTP errors stop a batch even without a gateway reason", () => {
+  for (const responseStatus of [401, 402, 403, 429, 503]) {
+    assert.equal(shouldStopBatch({responseStatus}), true);
+  }
+  assert.equal(shouldStopBatch({responseStatus: 422}), false);
+});
+
+test("a gateway timeout in a failed receipt stops the remaining batch", () => {
+  assert.equal(shouldStopBatch({responseStatus: 408}), true);
+  const message = callFailure({actionId: "timeout", model: "mock", attempts: 1, status: "failed", responseStatus: 408});
+  assert.match(message, /超时.*回执/);
+  assert.doesNotMatch(message, /未产生预扣|已退款|未调用模型/);
+});
+
+test("only a gateway 502 identifying an upstream timeout stops this batch", () => {
+  const failure = {responseStatus: 502, gatewayReason: "upstream_timeout"};
+  assert.equal(shouldStopBatch(failure), true);
+  assert.equal(shouldStopBatch({...failure, gatewayReason: "other"}), false);
+  assert.equal(shouldStopBatch({...failure, responseStatus: 422}), false);
+  assert.match(callFailure({...failure, actionId: "late", model: "mock", attempts: 1, status: "failed"}), /请求超时/);
+});

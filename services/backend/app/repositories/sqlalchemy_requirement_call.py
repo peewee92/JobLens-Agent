@@ -32,15 +32,17 @@ def decode_gateway_error(error_code):
 def public_record(row, artifact_field="extraction_id", artifact_key="extractionId"):
     age = datetime.now(UTC) - row.created_at.replace(tzinfo=UTC)
     status = "uncertain" if row.status == "running" and age.total_seconds() > 120 else row.status
-    gateway_reason, gateway_attempts = decode_gateway_error(row.error_code)
-    return dict(actionId=row.action_id, jobId=row.job_id, status=status,
+    record = dict(actionId=row.action_id, jobId=row.job_id, status=status,
         attempts=row.attempts, responseStatus=row.response_status,
         inputTokens=row.input_tokens, outputTokens=row.output_tokens,
         **{artifact_key: getattr(row, artifact_field)}, errorCode=row.error_code,
         model=row.snapshot["model"], maxOutputTokens=row.snapshot["maxOutputTokens"],
-        timeoutSeconds=row.snapshot["timeoutSeconds"],
-        gatewayReason=gateway_reason, retryAfterSeconds=None,
-        gatewayAttempts=gateway_attempts)
+        timeoutSeconds=row.snapshot["timeoutSeconds"])
+    # Semantic and preparation calls share this serializer but not the gateway contract.
+    if artifact_key == "extractionId":
+        reason, attempts = decode_gateway_error(row.error_code)
+        record.update(gatewayReason=reason, retryAfterSeconds=None, gatewayAttempts=attempts)
+    return record
 
 
 def assert_snapshot(session, job_id, snapshot):

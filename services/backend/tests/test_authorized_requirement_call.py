@@ -327,6 +327,10 @@ def test_requirement_call_record_examples_and_compat():
     (429, "rate_limited", "queue_timeout", "1", "0", "queue_timeout", 1, 0),
     (429, "rate_limited", "future_reason", "bad", "0", "future_reason", None, 0),
     (402, "insufficient_credits", None, None, "0", "insufficient_credits", None, 0),
+    (502, "upstream_error", "upstream_timeout", "10", "1", "upstream_timeout", None, 1),
+    # SQLite stores gateway attempts only with a recognized error reason.
+    (502, "upstream_error", "future_reason", "10", "1", None, None, None),
+    (502, "other", "upstream_timeout", None, "1", None, None, None),
     (503, "service_unavailable", "circuit_open", "15", "0", "circuit_open", 15, 0),
     (503, "service_unavailable", "secret_internal_detail", "-9", None, "service_unavailable", None, None),
 ])

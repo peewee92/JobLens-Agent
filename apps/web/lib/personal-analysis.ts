@@ -96,7 +96,8 @@ export function localRequirementGatewayEnabled(
 
 export function shouldStopBatch(record: Pick<Receipt, "responseStatus" | "gatewayReason">): boolean {
   return (
-    (record.responseStatus !== null && [401, 402, 403, 429, 503].includes(record.responseStatus)) ||
+    (record.responseStatus !== null && [401, 402, 403, 408, 429, 503].includes(record.responseStatus)) ||
+    (record.responseStatus === 502 && record.gatewayReason === "upstream_timeout") ||
     record.gatewayReason === "circuit_open"
   );
 }
@@ -115,6 +116,8 @@ export function callFailure(item: Receipt): string {
     typeof item.gatewayAttempts === "number" && Number.isInteger(item.gatewayAttempts) && item.gatewayAttempts > 0;
   const waitNote = retryHint(item.retryAfterSeconds);
   const appendNotes = (base: string) => [base, zeroDispatchNote, waitNote].filter(Boolean).join("");
+  if (item.responseStatus === 408 || (item.responseStatus === 502 && reason === "upstream_timeout"))
+    return "请求超时，请先核对原回执和积分流水，不要重复发送。";
   if (item.responseStatus === 429) {
     switch (reason) {
       case "global":

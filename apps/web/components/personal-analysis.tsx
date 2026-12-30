@@ -315,6 +315,8 @@ export function PersonalAnalysis({
         if (r.status >= 500 && record.error?.code !== "model_capacity") throw new Error();
         if (!r.ok) {
           error(new Error(record.error?.message || "本次授权已失效，请重新核对。"), row.title + "：");
+          // A direct HTTP rejection must stop the same batch as a failure receipt.
+          if (shouldStopBatch({responseStatus: r.status, gatewayReason: record.error?.details?.reason})) break;
           continue;
         }
         if (!["completed", "failed"].includes(record.status)) throw new Error();
