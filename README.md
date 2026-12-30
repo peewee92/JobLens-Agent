@@ -7,9 +7,9 @@ JobLens 是一个求职工作台。它把岗位要求和已确认的经历放在
 [![CI](https://github.com/peewee92/JobLens-Agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/peewee92/JobLens-Agent/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**[在线体验](https://joblens-agent.vercel.app/)** · [本地启动](#本地启动) · [项目演进](#项目演进)
+**[公开演示（无需登录）](https://joblens-demo-web.vercel.app/sample)** · [私有工作区（需登录）](https://joblens-agent.vercel.app/) · [本地启动](#本地启动) · [项目演进](#项目演进)
 
-**当前版本：**线上已部署个人求职工作台，现阶段仅支持已开通的账号登录，暂不支持自助注册。简历解析、岗位匹配及准备建议使用用户自行配置的模型；生成内容需要本人核对。[已知问题与后续工作](docs/release/STATUS.md#已知问题与下一步尚未修复)。
+**当前版本：**[公开演示](https://joblens-demo-web.vercel.app/sample)无需登录，仅使用合成样例，已禁用真实模型与公开自带模型（BYOK）；[私有工作区（需登录）](https://joblens-agent.vercel.app/)仅支持已开通的账号登录，暂不支持自助注册。私有工作区的简历解析、岗位匹配及准备建议使用用户自行配置的模型；生成内容需要本人核对。[已知问题与后续工作](docs/release/STATUS.md#已知问题与下一步尚未修复)。
 
 [历史操作录屏](https://github.com/peewee92/JobLens-Agent/releases/download/v0.1.0-public-preview.2/joblens-public-demo.mp4)（[2026-11-02 发布](https://github.com/peewee92/JobLens-Agent/releases/tag/v0.1.0-public-preview.2) · 网页版本 `0.1.0-public-preview.2+69c9a4f` · 约 39 秒）
 
@@ -17,8 +17,9 @@ JobLens 是一个求职工作台。它把岗位要求和已确认的经历放在
 
 | 我想…… | 从这里开始 | 数据和模型 |
 | --- | --- | --- |
+| 免登录体验公开演示 | [公开演示](https://joblens-demo-web.vercel.app/sample) | 无需登录、合成样例、禁用真实模型与公开 BYOK；会话过期或服务重启后重置 |
 | 用自己的经历和岗位找工作 | [本地正式版](#用自己的资料和岗位)，运行 `python3 scripts/local.py` | 独立持久库；网页连接自己的模型，逐步授权 |
-| 在线上使用 | [线上地址](https://joblens-agent.vercel.app/) | 已开通账号可登录；暂不支持自助注册。使用自己的模型，按次确认 |
+| 在线上使用私有工作区 | [私有工作区（需登录）](https://joblens-agent.vercel.app/) | 仅限已开通账号登录；暂不支持自助注册。使用自己的模型，按次确认 |
 | 验证演示隔离或查看源码 | `python3 scripts/demo.py` | 独立样本库，不读个人数据库，不调用在线模型 |
 
 ## 本地启动
@@ -80,7 +81,7 @@ https://github.com/user-attachments/assets/c1277cd2-24b9-46fa-bd58-3ce4910733e3
 
 ### 线上账号与模型
 
-线上正式版按账号隔离保存资料，使用与本地相同的模型连接与授权流程；目前仅允许已开通的账号登录，开放注册尚待配置与验收。公开演示与个人数据隔离。[配置与验证](docs/implementation/Online-Private-Workspace.md)。
+[私有工作区（需登录）](https://joblens-agent.vercel.app/)按账号隔离保存资料，使用与本地相同的模型连接与授权流程；目前仅允许已开通的账号登录，开放注册尚待配置与验收。[公开演示](https://joblens-demo-web.vercel.app/sample)仅用合成样例、禁用真实模型与公开 BYOK，与个人数据完全隔离。[配置与验证](docs/implementation/Online-Private-Workspace.md)。
 
 ### 当前限制
 
